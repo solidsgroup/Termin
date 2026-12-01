@@ -4060,6 +4060,10 @@ test.describe('dashboard and realtime flows', () => {
             start: projectStart,
             end: projectEnd,
             color: '#4cc9f0',
+          }, {
+            id: 'kickoff', label: 'Kickoff', start: projectStart, end: projectStart,
+          }, {
+            id: 'wrap-up', label: 'Wrap up', start: projectEnd, end: projectEnd,
           }],
         }),
       });
@@ -4152,6 +4156,11 @@ test.describe('dashboard and realtime flows', () => {
     expect(rangeLabelBox.y).toBeGreaterThanOrEqual(axisOuterBox.y);
     expect(Math.abs((axisBox.y + axisBox.height) - (axisOuterBox.y + axisOuterBox.height))).toBeLessThanOrEqual(1);
     expect(sectionBox.y - (axisOuterBox.y + axisOuterBox.height)).toBeGreaterThanOrEqual(9);
+    const kickoffBox = await axis.getByText('Kickoff', { exact: true }).boundingBox();
+    const wrapUpBox = await axis.getByText('Wrap up', { exact: true }).boundingBox();
+    expect(kickoffBox.y).toBeGreaterThanOrEqual(axisOuterBox.y);
+    expect(kickoffBox.y + kickoffBox.height).toBeLessThan(rangeLabelBox.y);
+    expect(wrapUpBox.y).toBe(kickoffBox.y);
     const hoverPoint = {
       x: axisBox.x + axisBox.width * 0.56,
       y: sectionBox.y + sectionBox.height / 2,
@@ -4868,6 +4877,25 @@ test.describe('dashboard and realtime flows', () => {
     await expect(board.locator('[data-todo-compact-resize="context"]').first()).toHaveAttribute('aria-valuenow', '238');
     await expect(board.locator('[data-todo-compact-resize="due"]').first()).toHaveAttribute('aria-valuenow', '72');
     await expect(task.locator('.todo-control-due')).toHaveCSS('width', '72px');
+  });
+
+  test('todo gantt task links open directly from the timeline', async ({ page, request, context }) => {
+    const state = await fetchSeedState(request);
+    await login(page, state.owner.email, state.owner.password);
+    const urls = ['https://example.com/agenda', 'https://example.com/notes'];
+    await patchTask(page, state.task.id, { links: urls });
+    await page.goto('/todo');
+    await page.locator('[data-todo-mode-trigger]').click();
+    await page.locator('[data-todo-mode-option="gantt"]').click();
+    const row = page.locator(`[data-todo-gantt-task="${state.task.id}"]`);
+    const links = row.locator('.task-link-badge');
+    await expect(links).toHaveCount(2);
+    await expect(links.first()).toBeVisible();
+    await expect(links.first()).toHaveAttribute('href', urls[0]);
+    await context.route(urls[1], route => route.fulfill({ body: 'Task notes' }));
+    const [popup] = await Promise.all([page.waitForEvent('popup'), links.last().click()]);
+    await expect(popup).toHaveURL(urls[1]);
+    await expect(row).toBeVisible();
   });
 
   test('todo gantt mode preserves todo ordering and persists timeline controls', async ({ page, request }) => {

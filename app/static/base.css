@@ -6970,7 +6970,8 @@ body[data-theme="light"] .project-gantt-export-btn {
   display: grid;
   grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
   gap: 14px;
-  padding: 24px 14px 0;
+  --gantt-range-row-height: 26px;
+  padding: calc(24px + var(--gantt-extra-range-rows, 0) * var(--gantt-range-row-height)) 14px 0;
   font-size: 12px;
   color: var(--muted);
 }
@@ -7049,7 +7050,7 @@ body[data-theme="light"] .project-gantt-export-btn {
 .project-gantt-range-label {
   position: absolute;
   left: 50%;
-  top: -2px;
+  top: calc(-2px - var(--gantt-range-row, 0) * var(--gantt-range-row-height));
   display: inline-flex;
   align-items: center;
   justify-content: center;

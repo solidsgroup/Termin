@@ -283,7 +283,7 @@
 {% macro render_assignment_badge(assignment, user_map) %}
   {% set assignee = user_map.get(assignment.user_id) %}
   {% set label = (assignee.display_name or assignee.email) if assignee else assignment.email %}
-  <span class="badge {% if assignee %}user{% else %}email{% endif %}{% if assignment.status == 'accepted' %} status-accepted{% elif assignment.status == 'denied' %} status-denied{% endif %}" data-assignment-id="{{ assignment.id }}" {% if assignment.email %}data-assignment-email="{{ assignment.email }}"{% endif %} title="Assignment status: {{ assignment.status }}" aria-label="Assignment status: {{ assignment.status }}">
+  <span class="badge {% if assignee %}user{% else %}email{% endif %}{% if assignment.status == 'accepted' %} status-accepted{% elif assignment.status == 'denied' %} status-denied{% endif %}" data-assignment-id="{{ assignment.id }}" {% if assignment.email %}data-assignment-email="{{ assignment.email }}"{% endif %} title="{{ label }} · {{ assignment.status }}" aria-label="Assignment status: {{ assignment.status }}">
     <button class="badge-icon{% if assignee and assignee.avatar_url %} has-photo{% endif %}" type="button" data-remove-assignment="{{ assignment.id }}" {% if assignee %}data-user-id="{{ assignee.id }}"{% endif %} aria-label="Remove assignment for {{ label }}. Status: {{ assignment.status }}">
       <span class="badge-initial">{{ label[0]|upper }}</span>
       {% if assignee and assignee.avatar_url %}
@@ -1955,6 +1955,46 @@
   </div>
 </div>
 
+<script>
+  const treeGroupStorageKey = "termin.treeCollapsedGroups.{{ user.id }}";
+  let collapsedTreeGroups;
+  try {
+    collapsedTreeGroups = new Set(JSON.parse(localStorage.getItem(treeGroupStorageKey)) || []);
+  } catch {
+    collapsedTreeGroups = new Set();
+  }
+  function applyTreeGroupDisclosure(panel) {
+    const heading = panel.querySelector(".group-title");
+    const id = panel.querySelector(".group-header").dataset.groupContext;
+    const expanded = !collapsedTreeGroups.has(id);
+    let button = heading.querySelector(".group-disclosure");
+    if (!button) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.className = "group-disclosure";
+      heading.prepend(button);
+    }
+    button.textContent = expanded ? "▾" : "▸";
+    button.setAttribute("aria-expanded", String(expanded));
+    button.title = (expanded ? "Collapse " : "Expand ") + heading.querySelector(".group-title-text").textContent.trim();
+    button.setAttribute("aria-label", button.title);
+    panel.classList.toggle("is-group-collapsed", !expanded);
+  }
+  document.querySelectorAll(".group-block .panel.group").forEach(applyTreeGroupDisclosure);
+  document.addEventListener("click", function (event) {
+    const button = event.target.closest(".group-disclosure");
+    if (!button) return;
+    const id = button.closest(".group-header").dataset.groupContext;
+    if (collapsedTreeGroups.has(id)) collapsedTreeGroups.delete(id);
+    else collapsedTreeGroups.add(id);
+    try {
+      localStorage.setItem(treeGroupStorageKey, JSON.stringify(Array.from(collapsedTreeGroups)));
+    } catch {
+      // The in-memory state still works when browser storage is unavailable.
+    }
+    document.querySelectorAll('.group-block[data-group-id="' + id + '"] .panel.group').forEach(applyTreeGroupDisclosure);
+  });
+</script>
 <script>
   (function () {
     function initBulkSendModal() {
@@ -3915,6 +3955,7 @@
               '</tbody>' +
             '</table>' +
           '</div>';
+        applyTreeGroupDisclosure(block.querySelector(".panel.group"));
         return block;
       }
 
@@ -4678,7 +4719,7 @@
           var minorDays = normalizeProjectGanttDayMask(units && units.minorDays);
           var ranges = normalizeProjectGanttRanges(units && units.ranges);
           function rangeBands() {
-            return ranges.map(function (range) {
+            var bands = ranges.map(function (range) {
               var rangeStart = new Date(range.start + "T00:00:00");
               var rangeEnd = new Date(range.end + "T00:00:00");
               if (Number.isNaN(rangeStart.getTime()) || Number.isNaN(rangeEnd.getTime())) return null;
@@ -4699,6 +4740,18 @@
                 width: Math.max(0.9, Math.abs(right - left)),
               };
             }).filter(Boolean);
+            bands.sort(function (a, b) {
+              return a.start.localeCompare(b.start) || b.end.localeCompare(a.end);
+            });
+            var laneEnds = [];
+            bands.forEach(function (band) {
+              // End dates are inclusive, including for single-day ranges.
+              var lane = laneEnds.findIndex(function (end) { return end < band.start; });
+              if (lane === -1) lane = laneEnds.length;
+              band.lane = lane;
+              laneEnds[lane] = band.end;
+            });
+            return bands;
           }
 	        function positionsFor(unit, dayMask) {
 	          if (!unit || unit === "none") return [];
@@ -5102,7 +5155,7 @@
           var label = escapeProjectGanttControlText(band.label || "Range");
           var title = label + " (" + escapeProjectGanttControlText(band.start || "") + " to " + escapeProjectGanttControlText(band.end || "") + ")";
           html += '<span class="project-gantt-range-band" data-project-gantt-range-edit="' + escapeProjectGanttControlText(band.id || "") + '" style="--gantt-range-color:' + escapeProjectGanttControlText(normalizeProjectGanttRangeColor(band.color)) + '; left:' + Number(band.left || 0).toFixed(2) + '%; width:' + Number(band.width || 0).toFixed(2) + '%;" title="' + title + '">' +
-            (withLabels ? '<span class="project-gantt-range-label" data-project-gantt-range-edit="' + escapeProjectGanttControlText(band.id || "") + '">' + label + '</span>' : '') +
+            (withLabels ? '<span class="project-gantt-range-label" style="--gantt-range-row:' + band.lane + ';" data-project-gantt-range-edit="' + escapeProjectGanttControlText(band.id || "") + '">' + label + '</span>' : '') +
           '</span>';
         });
 	        (data.minorLines || []).forEach(function (line) {
@@ -5180,6 +5233,10 @@
         var ganttBoard = closestProjectGanttBoard(panel);
           var markUnits = projectGanttMarkUnits(projectId, startDate, endDate, projectGanttRangesForBoard(ganttBoard));
 	        var intervals = buildProjectGanttIntervals(startDate, endDate, markUnits);
+        var extraRangeRows = intervals.rangeBands.reduce(function (highest, band) {
+          return Math.max(highest, band.lane);
+        }, 0);
+        panel.style.setProperty("--gantt-extra-range-rows", extraRangeRows);
         var ganttProjectNameNode = ganttBoard ? ganttBoard.querySelector("[data-selected-project-name], [data-tree-project-title]") : null;
         var ganttProjectName = ganttProjectNameNode ? String(ganttProjectNameNode.textContent || "").trim() : "";
         if (ganttBoard && items.length) {
@@ -5396,6 +5453,7 @@
 		                  todoCheckHtml +
 		                  '<button class="project-gantt-task-title" type="button" data-open-gantt-task="' + escapeProjectGanttText(item.id) + '" data-task-title="' + escapeProjectGanttText(item.title || "Task") + '" data-project-name="' + escapeProjectGanttText(itemProjectName || "") + '">' + escapeProjectGanttText(item.title || "Task") + '</button>' +
                           (typeof window.__renderVolunteerButtonHtml === "function" ? window.__renderVolunteerButtonHtml(item) : "") +
+                          (isTodoGantt ? '<span class="task-link-badges" data-task-link-badges="' + escapeProjectGanttText(item.id) + '">' + renderTreeEntityLinkBadges(item.links) + '</span>' : '') +
                           (typeof window.__renderDependencyBadgeHtml === "function" ? window.__renderDependencyBadgeHtml(item, { host: false }) : "") +
 		                '</div>' +
 		              '</div>' +
@@ -5421,6 +5479,9 @@
 		            '<div class="project-gantt-axis"><div class="project-gantt-axis-spacer" aria-hidden="true"></div><div class="project-gantt-axis-track"' + ganttHoverTrackAttrs + '>' + renderProjectGanttGrid(intervals, { labels: true, startLabel: escapeProjectGanttText(formatProjectGanttDate(startRaw)), endLabel: escapeProjectGanttText(formatProjectGanttDate(endRaw)), todayPercent: todayPercent }) + ganttHoverDateHtml + '</div></div>' +
 		            '<div class="project-gantt-body"><div class="project-gantt-list">' + rows + '</div></div>' +
 		          '</div>';
+        if (isTodoGantt && window.__hydrateDeferredFaviconImages) {
+          window.__hydrateDeferredFaviconImages(panel);
+        }
 	      }
 
       function updateProjectBoardDatesLocal(project) {
@@ -5797,6 +5858,7 @@
         });
       }
       window.__renderProjectGantt = renderProjectGantt;
+      if (window.__scheduleTodoGanttRender) window.__scheduleTodoGanttRender();
       window.__initializeProjectBoardModes = initializeProjectBoardModes;
 
       function treeSnapshotCacheKey(projectId, showCompletedValue) {
@@ -7486,35 +7548,6 @@
 
 <script>
   (function () {
-    function renderAssignmentBadge(assignment) {
-      var label = assignment.display_name || assignment.display_email || assignment.email || "User";
-      var avatarUrl = assignment.avatar_url;
-      var initial = label.trim().slice(0, 1).toUpperCase();
-      var status = assignment.status || "draft";
-      var statusClass = status === "accepted" ? " status-accepted" : status === "denied" ? " status-denied" : "";
-      var assignmentEmail = assignment.email || assignment.display_email || "";
-      var button = assignment.user_id
-        ? ""
-        : status === "draft"
-        ? "Send link"
-        : status === "link_sent"
-        ? "Resend"
-        : "";
-      return (
-        '<span class="badge user' + statusClass + '" data-assignment-id="' + assignment.id + '"' + (assignmentEmail ? ' data-assignment-email="' + assignmentEmail + '"' : "") + (assignment.user_id ? "" : ' data-assignment-kind="email"') + ' title="Assignment status: ' + status + '" aria-label="Assignment status: ' + status + '">' +
-          '<button class="badge-icon' + (avatarUrl ? " has-photo" : "") + '" type="button" data-remove-assignment="' + assignment.id + '" aria-label="Remove assignment for ' + label.replace(/"/g, "&quot;") + '. Status: ' + status + '">' +
-            '<span class="badge-initial">' + initial + '</span>' +
-            (avatarUrl
-              ? '<img class="badge-photo" src="' + avatarUrl + '" alt="avatar" loading="lazy" decoding="async" referrerpolicy="no-referrer" />'
-              : "") +
-            '<span class="badge-x">×</span>' +
-          '</button>' +
-          '<span class="badge-label">' + label + '</span>' +
-          (button ? '<button class="btn link" type="button" data-send-link="' + assignment.id + '">' + button + '</button>' : "") +
-        '</span>'
-      );
-    }
-
     function createAssignment(targetType, targetId, email, container) {
       return fetch("/api/assignments", {
         method: "POST",
@@ -7527,7 +7560,7 @@
           if (!data || !data.id || !container) return data;
           var existing = container.querySelector('[data-assignment-id="' + data.id + '"]');
           var wrapper = document.createElement("span");
-          wrapper.innerHTML = renderAssignmentBadge(data);
+          wrapper.innerHTML = window.__renderAssignmentBadge(data);
           if (existing) {
             existing.replaceWith(wrapper.firstElementChild);
             return data;
@@ -8433,17 +8466,17 @@
           ? "Resend"
           : "";
       return `
-        <span class="badge user${statusClass}" data-assignment-id="${assignment.id}"${assignmentEmail ? ` data-assignment-email="${assignmentEmail}"` : ""}${assignment.user_id ? "" : ' data-assignment-kind="email"'} title="Assignment status: ${status}" aria-label="Assignment status: ${status}">
-          <button class="badge-icon${avatarUrl ? " has-photo" : ""}" type="button" data-remove-assignment="${assignment.id}"${assignment.user_id ? ` data-user-id="${assignment.user_id}"` : ""} aria-label="Remove assignment for ${label}. Status: ${status}">
-            <span class="badge-initial">${initial}</span>
+        <span class="badge user${statusClass}" data-assignment-id="${assignment.id}"${assignmentEmail ? ` data-assignment-email="${escapeHtml(assignmentEmail)}"` : ""}${assignment.user_id ? "" : ' data-assignment-kind="email"'} title="${escapeHtml(label)} · ${escapeHtml(status)}" aria-label="Assignment status: ${status}">
+          <button class="badge-icon${avatarUrl ? " has-photo" : ""}" type="button" data-remove-assignment="${assignment.id}"${assignment.user_id ? ` data-user-id="${assignment.user_id}"` : ""} aria-label="Remove assignment for ${escapeHtml(label)}. Status: ${status}">
+            <span class="badge-initial">${escapeHtml(initial)}</span>
             ${
               avatarUrl
-                ? `<img class="badge-photo" src="${avatarUrl}" alt="avatar" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.badge-icon').classList.remove('has-photo'); this.remove();" />`
+                ? `<img class="badge-photo" src="${escapeHtml(avatarUrl)}" alt="avatar" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest('.badge-icon').classList.remove('has-photo'); this.remove();" />`
                 : ""
             }
             <span class="badge-x">×</span>
           </button>
-          <span class="badge-label">${label}</span>
+          <span class="badge-label">${escapeHtml(label)}</span>
           ${button ? `<button class="btn link" type="button" data-send-link="${assignment.id}">${button}</button>` : ""}
         </span>
       `;
@@ -9066,6 +9099,7 @@
           </tbody>
         </table>
       `;
+      applyTreeGroupDisclosure(panel);
       block.appendChild(panel);
 
       const table = block.querySelector(".tasks-table");
@@ -31880,6 +31914,7 @@
               id: task.id,
               project_id: task.project_id,
               project_name: projectName,
+              links: taskLinksFromPayload(task),
               title: task.title || "Task",
               start_date: task.start_date || "",
               due_at: task.due_at || "",
@@ -31933,6 +31968,7 @@
       function renderNow() {
         renderFrame = 0;
         if (pane.getAttribute("data-todo-view-mode") !== "gantt") return;
+        if (typeof window.__renderProjectGantt !== "function") return;
         var items = visibleTodoTasks();
         if (items === null) {
           lastTodoGanttRenderKey = null;
@@ -31948,15 +31984,13 @@
         var itemsJson = JSON.stringify(items);
         var renderKey = JSON.stringify([startDate, endDate, settings, itemsJson]);
         if (renderKey === lastTodoGanttRenderKey && panel.getAttribute("data-project-gantt-items") === itemsJson) return;
-        lastTodoGanttRenderKey = renderKey;
         syncSharedMarkSettings();
         panel.setAttribute("data-project-start-date", startDate);
         panel.setAttribute("data-project-end-date", endDate);
         panel.setAttribute("data-project-gantt-items", itemsJson);
+        window.__renderProjectGantt(panel);
+        lastTodoGanttRenderKey = renderKey;
         panel.setAttribute("data-todo-gantt-ready", "1");
-        if (typeof window.__renderProjectGantt === "function") {
-          window.__renderProjectGantt(panel);
-        }
         panel.querySelectorAll("[data-todo-gantt-task]").forEach(function (row) {
           row._taskPayload = dashboardTaskEntity(row.getAttribute("data-todo-gantt-task"));
         });

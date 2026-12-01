@@ -4265,6 +4265,22 @@ body[data-theme="light"] .todo-mode-menu {
   padding-left: 2px;
 }
 
+.todo-gantt-row .task-link-badges {
+  max-width: 45%;
+  flex-wrap: wrap;
+}
+
+.todo-gantt-row .task-link-badges:empty {
+  display: none;
+}
+
+/* Keep the link visible while its favicon is unavailable. */
+.todo-gantt-row .task-link-badge:has(img[src^="data:image/gif;base64,R0lGODlhAQAB"])::before {
+  content: "↗";
+  position: absolute;
+  font-weight: 700;
+}
+
 .todo-gantt-row .todo-check-toggle {
   flex: 0 0 18px;
   width: 18px;
@@ -4831,3 +4847,42 @@ body[data-theme="light"] .poll-results-person.is-pending .poll-results-person-na
 .poll-results-table [data-poll-results-column].is-row-highlighted,
 .poll-results-table [data-poll-results-column].is-column-highlighted { background: color-mix(in srgb, #e6b43c 22%, var(--panel)); }
 .poll-results-table [data-poll-results-column].is-row-highlighted.is-column-highlighted { background: color-mix(in srgb, #e6b43c 38%, var(--panel)); }
+
+.group-disclosure {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+.group-disclosure:hover,
+.group-disclosure:focus-visible {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.panel.group.is-group-collapsed > .group-header ~ * {
+  display: none;
+}
+
+[data-dashboard-view="tree"] .tasks-table .assignments .badge-label {
+  display: none;
+}
+
+[data-dashboard-view="tree"] .tasks-table .assignments .badge {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+[data-dashboard-view="tree"] .tasks-table .assignments .badge-icon {
+  margin: 0;
+  flex-shrink: 0;
+}
