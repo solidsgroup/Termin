@@ -88,9 +88,7 @@ Recommended first deploy flow:
 1. In Render, create a new Blueprint from this repo.
 2. Keep the persistent disk mount at `/opt/render/project/src/instance`.
 3. Set OAuth and mail env vars in the Render dashboard as needed.
-4. For safe early testing, leave:
-   - `DEV_MAILBOX_ENABLED=true`
-   - `DEV_MAILBOX_CAPTURE_ONLY=true`
+4. Production sends email with `DEV_MAILBOX_CAPTURE_ONLY=false` and keeps a delivery record with `DEV_MAILBOX_ENABLED=true`. For a test deployment, set `DEV_MAILBOX_CAPTURE_ONLY=true` to capture messages locally.
 5. Deploy.
 
 Notes:

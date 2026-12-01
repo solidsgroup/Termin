@@ -19,7 +19,7 @@ services:
       - key: DEV_MAILBOX_ENABLED
         value: "true"
       - key: DEV_MAILBOX_CAPTURE_ONLY
-        value: "true"
+        value: "false"
       - key: WEB_CONCURRENCY
         value: "1"
       - key: GUNICORN_THREADS
