@@ -1,12 +1,14 @@
-const STATIC_CACHE = "termin-static-v2";
+const STATIC_CACHE = "termin-static-v3";
 const SHELL_CACHE = "termin-shell-v2";
 const FAVICON_CACHE = "termin-favicons-v3";
 const faviconInflight = new Map();
 const STATIC_ASSETS = [
   "/manifest.webmanifest",
-  "/static/brand/termin-icon-v4-192.png",
-  "/static/brand/termin-icon-v4-512.png",
-  "/static/brand/termin-icon-v4-180.png",
+  "/static/brand/termin-icon-v5-192.png",
+  "/static/brand/termin-icon-v5-512.png",
+  "/static/brand/termin-icon-v5-180.png",
+  "/static/brand/termin-icon-v5-maskable-192.png",
+  "/static/brand/termin-icon-v5-maskable-512.png",
 ];
 
 function isGet(request) {
@@ -225,8 +227,8 @@ self.addEventListener("push", function (event) {
   const title = payload.title || "Termin";
   const options = {
     body: payload.body || "You have a new update.",
-    icon: "/static/brand/termin-icon-v4-192.png",
-    badge: "/static/brand/termin-icon-v4-192.png",
+    icon: "/static/brand/termin-icon-v5-192.png",
+    badge: "/static/brand/termin-icon-v5-192.png",
     tag: payload.tag || "termin-notification",
     timestamp: Number(payload.timestamp) || Date.now(),
     data: {

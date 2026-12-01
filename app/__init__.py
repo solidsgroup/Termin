@@ -132,28 +132,28 @@ def create_app() -> Flask:
             "description": "Termin task and discussion workspace.",
             "icons": [
                 {
-                    "src": "/static/brand/termin-icon-v4-192.png",
+                    "src": "/static/brand/termin-icon-v5-192.png",
                     "sizes": "192x192",
                     "type": "image/png",
                     "purpose": "any",
                 },
                 {
-                    "src": "/static/brand/termin-icon-v4-512.png",
+                    "src": "/static/brand/termin-icon-v5-512.png",
                     "sizes": "512x512",
                     "type": "image/png",
                     "purpose": "any",
                 },
                 {
-                    "src": "/static/brand/termin-icon-v4-192.png",
+                    "src": "/static/brand/termin-icon-v5-maskable-192.png",
                     "sizes": "192x192",
                     "type": "image/png",
                     "purpose": "maskable",
                 },
                 {
-                    "src": "/static/brand/termin-icon-v4-512.png",
+                    "src": "/static/brand/termin-icon-v5-maskable-512.png",
                     "sizes": "512x512",
                     "type": "image/png",
-                    "purpose": "any maskable",
+                    "purpose": "maskable",
                 },
             ],
         })
