@@ -1961,6 +1961,38 @@ class DashboardRealtimeTestCase(unittest.TestCase):
             member_socket.disconnect()
 
 
+    def test_email_invite_response_updates_creator_inbox_with_delivery_channels_off(self):
+        from app.models import Invite, UserNotificationPreference
+
+        with self.app.app_context():
+            owner = self.create_user("creator@example.com")
+            project = self.create_project(owner)
+            task = self.create_task(project, "Review draft", creator=owner)
+            task.info = normalize_info_payload({"meta": {"assignee_mode": "confirm"}}, None)
+            assignment = self.add_assignment(task, email="guest@example.com")
+            invite = Invite(task_id=task.id, assignment_id=assignment.id, email=assignment.email,
+                            token="guest-confirm-token", status="sent")
+            pref = UserNotificationPreference(user_id=owner.id, event_key="task_assigned", scope_key="all",
+                                              email_enabled=False, push_enabled=False)
+            db.session.add_all([invite, pref])
+            db.session.commit()
+            owner_id = owner.id
+        self.login(self.client, owner_id)
+        creator = socketio.test_client(self.app, flask_test_client=self.client)
+        try:
+            creator.get_received()
+            guest = self.app.test_client()
+            with patch("app.realtime.send_web_push_notification") as push:
+                self.assertEqual(guest.post("/invites/guest-confirm-token/quick/accept").status_code, 200)
+                self.assertEqual(guest.post("/invites/guest-confirm-token/respond", data={"action": "accept"}).status_code, 200)
+                push.assert_not_called()
+            updates = [event for event in creator.get_received() if event["name"] == "notification_state"]
+            self.assertEqual(len(updates), 1)
+            notices = updates[0]["args"][0]["regular_notifications"]
+            self.assertEqual([row["preview"] for row in notices], ["guest@example.com confirmed the assignment for Review draft"])
+        finally:
+            creator.disconnect()
+
     def test_calendar_feed_includes_only_confirmed_volunteer_assignments(self):
         from app.ui import _calendar_feed_tasks
 

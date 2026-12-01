@@ -6270,6 +6270,129 @@ test('volunteer dropdown decline removes invitation and unvolunteer reopens a pl
   await context.close();
 });
 
+test('creators can track outstanding requests above Todo in every layout', async ({ page, browser, request }) => {
+  const state = await fetchSeedState(request);
+  await login(page, state.owner.email, state.owner.password);
+  const tasks = {};
+  for (const mode of ['volunteer', 'confirm']) {
+    const task = await createTask(page, {
+      project_id: state.project.id, title: 'Track ' + mode, assignee_email: state.member.email,
+      due_mode: 'date', due_at: isoDateWithOffset(3),
+    });
+    await patchTask(page, task.id, { assignee_mode: mode });
+    tasks[mode] = task;
+  }
+  expect((await page.request.post('/api/assignments', { data: {
+    target_type: 'task', target_id: tasks.volunteer.id, email: state.collaborator.email,
+  } })).ok()).toBeTruthy();
+  await page.goto('/todo');
+  const section = page.locator('[data-todo-pending-requests]');
+  for (const mode of ['default', 'compact', 'gantt']) {
+    await page.locator('[data-todo-mode-trigger]').click();
+    await page.locator(`[data-todo-mode-option="${mode}"]`).click();
+    const block = mode === 'gantt' ? page.locator('[data-todo-gantt-bucket="awaiting"]') : section;
+    await expect(block.locator('[data-response="invited"]')).toHaveCount(2);
+    await expect(block.locator('[data-response="unconfirmed"]')).toBeVisible();
+    await expect(block.getByRole('button', { name: 'Track volunteer' })).toBeVisible();
+    if (mode === 'gantt') {
+      await expect(section).toBeHidden();
+      await expect(block.locator(`[data-gantt-track][data-task-id="${tasks.confirm.id}"]`)).toHaveAttribute('data-task-due-date', new RegExp('^' + isoDateWithOffset(3)));
+      await expect(page.locator(`[data-todo-gantt-task="${tasks.confirm.id}"]`)).toHaveCount(1);
+    } else {
+      await expect(section.getByText('Assignment confirmation · 1 pending')).toBeVisible();
+    }
+    await expect(block.locator('input, [role="checkbox"], [data-todo-check-toggle]')).toHaveCount(0);
+  }
+  const timeline = page.locator('[data-todo-gantt-bucket="awaiting"]');
+  await timeline.getByRole('button', { name: 'Track confirm' }).click();
+  await expect(page.locator('#task-assignment-mode')).toHaveValue('confirm');
+  const context = await browser.newContext();
+  try {
+    const member = await context.newPage();
+    await login(member, state.member.email, state.member.password);
+    await member.goto('/todo');
+    await expect(member.locator('[data-todo-pending-requests]')).toBeHidden();
+    expect((await member.request.post(`/api/tasks/${tasks.volunteer.id}/volunteer`)).ok()).toBeTruthy();
+    await expect(timeline.locator('[data-response="confirmed"]')).toBeVisible();
+    await expect(timeline.locator('[data-response="invited"]')).toHaveCount(1);
+    expect((await member.request.post(`/api/tasks/${tasks.confirm.id}/volunteer/decline`)).ok()).toBeTruthy();
+    await expect(timeline.getByRole('button', { name: 'Track confirm' })).toHaveCount(0);
+    await page.locator('[data-todo-mode-trigger]').click();
+    await page.locator('[data-todo-mode-option="compact"]').click();
+    await expect(section.locator('[data-response="confirmed"]')).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
+for (const mode of ['confirm', 'volunteer']) {
+  test(`creator can also respond in Todo and inspect the ${mode} response donut`, async ({ page, request }) => {
+    const state = await fetchSeedState(request);
+    await login(page, state.owner.email, state.owner.password);
+    const task = await createTask(page, {
+      project_id: state.project.id, title: 'Shared request', assignee_email: state.owner.email,
+    });
+    await patchTask(page, task.id, {
+      assignee_mode: mode, ...(mode === 'volunteer' ? { volunteers_required: 3 } : {}),
+    });
+    expect((await page.request.post('/api/assignments', { data: {
+      target_type: 'task', target_id: task.id, email: state.member.email,
+    } })).ok()).toBeTruthy();
+    await page.goto('/todo');
+    await page.locator('[data-todo-mode-trigger]').click();
+    await page.locator('[data-todo-mode-option="gantt"]').click();
+    const rows = page.locator(`[data-todo-gantt-task="${task.id}"]`);
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first().locator('[data-volunteer-task]')).toHaveCount(0);
+    await rows.last().locator('[data-volunteer-task]').selectOption('volunteer');
+    const avatars = rows.first().locator('todo-response-avatars');
+    await expect(avatars.locator('[data-response="confirmed"]')).toBeVisible();
+    const titleRow = rows.first().locator('.project-gantt-task-title-row');
+    const title = titleRow.locator('.project-gantt-task-title');
+    const titleWidth = await title.evaluate(node => node.scrollWidth);
+    const rightGap = avatar => avatar.evaluate(node =>
+      node.closest('.project-gantt-task-title-row').getBoundingClientRect().right - node.getBoundingClientRect().right);
+    expect(Math.abs(await rightGap(avatars.locator('.todo-avatar-strip')))).toBeLessThan(1);
+    await titleRow.evaluate((node, width) => { node.style.width = width + 'px'; }, titleWidth + 40);
+
+    const donut = avatars.locator('.todo-response-donut');
+    await expect(donut).toBeVisible();
+    await expect(donut).toHaveText('2');
+    expect(Math.abs(await rightGap(donut))).toBeLessThan(1);
+    expect(await title.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await donut.hover();
+    const roster = page.locator('#todo-response-roster');
+    const people = roster.getByRole('listitem');
+    await expect(people).toHaveCount(2);
+    const member = people.filter({ hasText: 'Member' });
+    if (mode === 'confirm') await expect(member).toContainText('Unconfirmed');
+    else await expect(member).toHaveText(/^[^·]*Member$/);
+    await donut.click();
+    await page.mouse.move(1, 1);
+    await page.waitForTimeout(300);
+    await expect(roster).toBeVisible();
+    expect(await roster.evaluate(node => node.scrollHeight <= node.clientHeight)).toBe(true);
+    await expect(people.filter({ hasText: 'Owner' })).toContainText(mode === 'confirm' ? 'Confirmed' : 'Volunteered');
+    await expect(member.locator('.todo-response-avatar')).toBeVisible();
+    await member.hover();
+    await expect(page.locator('#person-hover-card')).toContainText(state.member.email);
+    await page.keyboard.press('Escape');
+    await expect(roster).toBeHidden();
+    await donut.press('Enter');
+    await expect(people.first()).toBeFocused();
+    await page.keyboard.press('Escape');
+    const colors = await donut.evaluate(node => getComputedStyle(node).backgroundImage);
+    expect(colors).toContain(mode === 'confirm' ? '50%' : '33.3333%');
+    expect(colors).toMatch(/^conic-gradient\(rgb\(84, 187, 133\)/);
+    expect(colors).toContain(mode === 'confirm' ? 'rgb(236, 121, 121)' : 'rgb(146, 154, 164)');
+    await titleRow.evaluate((node, width) => { node.style.width = width + 'px'; }, titleWidth);
+    expect(await title.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+    await titleRow.evaluate(node => { node.style.width = ''; });
+    await expect(donut).toBeHidden();
+    await expect(avatars.locator('[data-response="confirmed"]')).toBeVisible();
+  });
+}
+
 for (const mode of ['volunteer', 'confirm']) {
   test(`${mode} mode asks every invitee independently without an implicit capacity`, async ({ page, browser, request }) => {
     test.setTimeout(60000);
@@ -6333,6 +6456,19 @@ for (const mode of ['volunteer', 'confirm']) {
     await expect(collabMenu.locator('option[value="accept"]')).toHaveText(responseLabel);
     await collabMenu.selectOption('accept');
     await expect.poll(async () => (await fetchTaskViaApi(page, task.id)).volunteer.accepted_count).toBe(3);
+    const kind = mode === 'confirm' ? 'assignment_confirmed' : 'volunteer_accepted';
+    const creatorResponses = async () => {
+      const response = await page.request.get('/api/notifications');
+      return (await response.json()).regular_notifications.filter(row => row.task_id === task.id && row.kind === kind);
+    };
+    expect((await member.request.post(`/api/tasks/${task.id}/volunteer`)).ok()).toBeTruthy();
+    const responses = await creatorResponses();
+    expect(responses).toHaveLength(2);
+    expect(responses.map(row => row.detail_payload.actor_name).sort()).toEqual(['Email Collaborator', 'Member']);
+    const creatorMenu = page.locator('[data-notification-kind="regular"] .notifications-menu');
+    for (const response of responses) {
+      await expect(creatorMenu.locator(`[data-notification-id="${response.id}"]`)).toContainText(response.preview);
+    }
     await collabMenu.selectOption('decline');
     await expect(collabMenu).toHaveCount(0);
     await expect.poll(async () => (await fetchTaskViaApi(page, task.id)).volunteer.accepted_count).toBe(2);

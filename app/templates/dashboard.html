@@ -965,6 +965,10 @@
           <span>Loading Todo…</span>
         </div>
       </div>
+      <section class="panel todo-pending-requests" data-todo-pending-requests aria-labelledby="todo-pending-heading" hidden>
+        <h3 class="todo-date-heading" id="todo-pending-heading">Awaiting responses</h3>
+        <div data-todo-pending-list></div>
+      </section>
       <section class="panel todo-active-tasks" data-todo-active-tasks hidden>
         <div class="todo-active-tasks-heading todo-date-heading">Active Tasks</div>
         <div class="todo-active-tasks-list" data-todo-active-tasks-list></div>
@@ -5452,10 +5456,12 @@
 		                '<div class="project-gantt-task-title-row">' +
 		                  todoCheckHtml +
 		                  '<button class="project-gantt-task-title" type="button" data-open-gantt-task="' + escapeProjectGanttText(item.id) + '" data-task-title="' + escapeProjectGanttText(item.title || "Task") + '" data-project-name="' + escapeProjectGanttText(itemProjectName || "") + '">' + escapeProjectGanttText(item.title || "Task") + '</button>' +
-                          (typeof window.__renderVolunteerButtonHtml === "function" ? window.__renderVolunteerButtonHtml(item) : "") +
+                          (todoBucket !== "awaiting" && typeof window.__renderVolunteerButtonHtml === "function" ? window.__renderVolunteerButtonHtml(item) : "") +
                           (isTodoGantt ? '<span class="task-link-badges" data-task-link-badges="' + escapeProjectGanttText(item.id) + '">' + renderTreeEntityLinkBadges(item.links) + '</span>' : '') +
                           (typeof window.__renderDependencyBadgeHtml === "function" ? window.__renderDependencyBadgeHtml(item, { host: false }) : "") +
+                        (todoBucket === "awaiting" ? item.response_avatars_html : "") +
 		                '</div>' +
+
 		              '</div>' +
 		              '<div class="project-gantt-track' + (ganttRelativeReferenceIds[String(item.id)] ? ' is-gantt-relative-reference' : '') + '" data-gantt-track data-task-id="' + escapeProjectGanttText(item.id) + '" data-task-locked="' + (item.locked ? '1' : '0') + '" data-project-id="' + escapeProjectGanttText(itemProjectId) + '" data-project-start-date="' + escapeProjectGanttText(startRaw) + '" data-project-end-date="' + escapeProjectGanttText(endRaw) + '" data-task-start-date="' + escapeProjectGanttText(item.start_date || "") + '" data-task-due-date="' + escapeProjectGanttText(item.due_at || "") + '" data-task-effective-due-date="' + escapeProjectGanttText((item.due_at ? String(item.due_at).slice(0, 10) : (function () { var mode = String(item.due_mode || "none").trim().toLowerCase(); if (mode === "asap" || mode === "urgent") { return formatProjectGanttIsoLocal(new Date(Math.max(startDate.getTime(), todayDate.getTime()))); } return formatProjectGanttIsoLocal(new Date(Math.max(endDate.getTime(), todayDate.getTime()))); })())) + '" data-task-due-mode="' + escapeProjectGanttText(item.due_mode || (item.due_at ? "date" : "none")) + '">' +
 		                trackHtml +
@@ -15113,6 +15119,164 @@
         label: confirmation ? "Confirm" : "Volunteer" };
     }
 
+    var responseRosterButton = null;
+    var responseRoster = document.createElement("div");
+    responseRoster.className = "todo-response-roster";
+    responseRoster.id = "todo-response-roster";
+    responseRoster.setAttribute("role", "list");
+    responseRoster.setAttribute("aria-label", "Assignment responses");
+    responseRoster.hidden = true;
+    document.body.appendChild(responseRoster);
+
+    function closeResponseRoster() {
+      if (!responseRosterButton) return;
+      responseRosterButton.setAttribute("aria-expanded", "false");
+      responseRosterButton = null;
+      rosterPinned = false;
+      clearTimeout(rosterHideTimer);
+      if (personHoverState && responseRoster.contains(personHoverState.activeTarget)) scheduleHidePersonHoverCard();
+      responseRoster.hidden = true;
+      responseRoster.replaceChildren();
+    }
+
+    function positionResponseRoster() {
+      if (!responseRosterButton) return;
+      var rect = responseRosterButton.getBoundingClientRect();
+      var space = Math.max(rect.top, innerHeight - rect.bottom) - 12;
+      var rows = Math.max(1, Math.floor((space - 6) / 24));
+      responseRoster.style.gridTemplateRows = "repeat(" + Math.min(rows, responseRoster.childElementCount) + ", auto)";
+      var width = responseRoster.offsetWidth;
+      var height = responseRoster.offsetHeight;
+      responseRoster.style.left = Math.max(8, Math.min(rect.right - width, innerWidth - width - 8)) + "px";
+      var top = rect.bottom + height + 8 <= innerHeight ? rect.bottom + 2 : rect.top - height - 2;
+      responseRoster.style.top = Math.max(8, top) + "px";
+    }
+
+    function openResponseRoster(button) {
+      if (responseRosterButton === button) return;
+      closeResponseRoster();
+      responseRosterButton = button;
+      button.setAttribute("aria-expanded", "true");
+      button.closest("todo-response-avatars").querySelectorAll(".todo-response-avatar").forEach(function (avatar) {
+        var entry = document.createElement("div");
+        entry.className = "todo-response-person";
+        entry.setAttribute("role", "listitem");
+        entry.tabIndex = 0;
+        Object.assign(entry.dataset, avatar.dataset);
+        var copy = avatar.cloneNode(true);
+        copy.removeAttribute("title");
+        copy.setAttribute("aria-hidden", "true");
+        var name = document.createElement("strong");
+        name.textContent = avatar.dataset.name;
+        entry.append(copy, name);
+        entry.setAttribute("aria-label", avatar.getAttribute("aria-label"));
+        if (avatar.dataset.response !== "invited") {
+          var status = document.createElement("small");
+          status.textContent = avatar.dataset.response === "unconfirmed" ? "Unconfirmed" : avatar.dataset.status;
+          entry.append(status);
+        }
+        responseRoster.appendChild(entry);
+      });
+      responseRoster.hidden = false;
+      positionResponseRoster();
+    }
+
+    var rosterHideTimer;
+    var rosterPinned = false;
+    function isRosterTarget(node) {
+      return node instanceof Element && node.closest(".todo-response-donut, .todo-response-roster, #person-hover-card");
+    }
+
+    document.addEventListener("mouseover", function (event) {
+      if (isRosterTarget(event.target)) clearTimeout(rosterHideTimer);
+      var button = event.target.closest(".todo-response-donut");
+      if (button && !rosterPinned) openResponseRoster(button);
+    });
+    document.addEventListener("mouseout", function (event) {
+      if (responseRosterButton && !rosterPinned && isRosterTarget(event.target) && !isRosterTarget(event.relatedTarget)) {
+        rosterHideTimer = setTimeout(closeResponseRoster, 220);
+      }
+    });
+    document.addEventListener("click", function (event) {
+      var button = event.target.closest(".todo-response-donut");
+      if (button) {
+        if (rosterPinned && responseRosterButton === button) {
+          closeResponseRoster();
+          return;
+        }
+        clearTimeout(rosterHideTimer);
+        openResponseRoster(button);
+        rosterPinned = true;
+        if (event.detail === 0) responseRoster.firstElementChild.focus();
+      } else if (!event.target.closest(".todo-response-roster, #person-hover-card")) closeResponseRoster();
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key !== "Escape" || !responseRosterButton) return;
+      responseRosterButton.focus();
+      closeResponseRoster();
+    });
+    window.addEventListener("scroll", positionResponseRoster, true);
+    window.addEventListener("resize", positionResponseRoster);
+
+    customElements.define("todo-response-avatars", class extends HTMLElement {
+      connectedCallback() {
+        this.observer = new ResizeObserver(() => {
+          var collapsed = this.clientWidth < this.firstElementChild.offsetWidth;
+          this.toggleAttribute("collapsed", collapsed);
+          if (!collapsed && this.contains(responseRosterButton)) closeResponseRoster();
+        });
+        this.observer.observe(this);
+      }
+      disconnectedCallback() {
+        this.observer.disconnect();
+        if (!this.contains(responseRosterButton)) return;
+        var previous = responseRosterButton;
+        if (!rosterPinned) { closeResponseRoster(); return; }
+        // A live Todo update can replace the row while its roster is pinned.
+        queueMicrotask(() => {
+          if (responseRosterButton !== previous) return;
+          var selector = 'todo-response-avatars[data-task-id="' + this.dataset.taskId + '"] .todo-response-donut';
+          var replacement = Array.from(document.querySelectorAll(selector)).find(button =>
+            button.closest("todo-response-avatars").getBoundingClientRect().width > 0);
+          closeResponseRoster();
+          if (replacement) {
+            openResponseRoster(replacement);
+            rosterPinned = true;
+          }
+        });
+      }
+    });
+
+    function responseAvatarsHtml(task) {
+      var accepted = new Set((task.volunteer.accepted_assignment_ids || []).map(String));
+      var avatars = (task.assignments || []).map(function (assignment) {
+        var confirmed = accepted.has(String(assignment.id));
+        var volunteer = task.assignee_mode === "volunteer";
+        var state = confirmed ? "confirmed" : volunteer ? "invited" : "unconfirmed";
+        var name = assignment.display_name || assignment.display_email || assignment.email || "Assignee";
+        var status = confirmed ? (volunteer ? "Volunteered" : "Confirmed") :
+          (volunteer ? "Invited to volunteer" : "Awaiting confirmation");
+        var label = name + " · " + status;
+        return '<span class="todo-response-avatar" data-response="' + state + '" data-name="' + escapeHtml(name) +
+          '" data-status="' + escapeHtml(status) + '" data-email="' + escapeHtml(assignment.display_email || assignment.email || "") +
+          '"' + (assignment.user_id ? ' data-user-id="' + escapeHtml(assignment.user_id) + '"' : '') + ' role="img" title="' + escapeHtml(label) +
+          '" aria-label="' + escapeHtml(label) + '">' + escapeHtml(name.trim().slice(0, 1).toUpperCase()) +
+          (assignment.avatar_url ? '<img src="' + escapeHtml(assignment.avatar_url) + '" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">' : '') + '</span>';
+      });
+      if (!avatars.length) return "";
+      var volunteer = task.assignee_mode === "volunteer";
+      var quota = volunteer && task.volunteer.required;
+      var percent = Math.min(100, 100 * accepted.size / (quota || avatars.length));
+      var filledColor = "#54bb85";
+      var pendingColor = volunteer ? "#929aa4" : "#ec7979";
+      var summary = "Show " + avatars.length + " assignment responses" + (quota ? ", " + accepted.size + " of " + quota + " volunteer places filled" : "");
+      return '<todo-response-avatars data-task-id="' + escapeHtml(task.id) + '"><span class="todo-avatar-strip">' + avatars.join("") + '</span>' +
+        '<button class="todo-response-donut" type="button" aria-expanded="false" aria-controls="todo-response-roster" aria-label="' + escapeHtml(summary) +
+        '" style="background:conic-gradient(' + filledColor + ' 0 ' + percent + '%, ' + pendingColor + ' 0)"><span>' +
+        avatars.length + '</span></button></todo-response-avatars>';
+
+    }
+
     function renderVolunteerButtonHtml(task) {
       if (!task || !task.id) return "";
       task = dashboardTaskEntity(task.id) || task;
@@ -21913,6 +22077,11 @@
 
     function personHoverTargetForNode(node) {
       if (!node || typeof node.closest !== "function") return null;
+      var responsePerson = node.closest(".todo-response-person, .todo-response-avatar");
+      if (responsePerson) {
+        var entry = responsePerson.closest(".todo-response-person") || responsePerson;
+        return { target: entry, userId: entry.dataset.userId || "" };
+      }
       var target = node.closest(".avatar-chip[data-user-id], .discussion-comment-avatar[data-user-id], .discussion-mention-tag[data-mentioned-user-id], .badge-icon[data-user-id], .discussion-assignment-avatar[data-user-id], .multi-status-avatar[data-user-id]");
       if (!target) return null;
       var userId = target.getAttribute("data-user-id") || target.getAttribute("data-mentioned-user-id") || "";
@@ -22011,11 +22180,17 @@
     }
 
     function showPersonHoverCard(target, userId) {
-      if (!personHoverCardEl || !target || !userId) return;
+      if (!personHoverCardEl || !target) return;
       cancelHidePersonHoverCard();
       personHoverState.activeTarget = target;
       personHoverState.activeUserId = String(userId);
       var requestId = ++personHoverState.requestId;
+      if (!userId) {
+        renderPersonHoverCard({ display_name: target.dataset.name, emails: [target.dataset.email],
+          avatar_url: target.querySelector("img")?.src });
+        positionPersonHoverCard(target);
+        return;
+      }
       if (personHoverState.cache[String(userId)]) {
         renderPersonHoverCard(personHoverState.cache[String(userId)]);
         positionPersonHoverCard(target);
@@ -25138,6 +25313,7 @@
       list.innerHTML = "";
       if (!entries.length) {
         section.hidden = true;
+        if (!(options && options.skipFilters) && window.__applyTodoFilters) window.__applyTodoFilters();
         return true;
       }
       var fragment = document.createDocumentFragment();
@@ -31065,7 +31241,38 @@
         assigneeMenu.hidden = !open;
       }
 
+      function renderPendingRequests() {
+        var section = document.querySelector("[data-todo-pending-requests]");
+        var todo = dashboardBootstrapStore && dashboardBootstrapStore.views.todo;
+        if (!section || !todo) return;
+        var rows = [];
+        (todo.task_ids || []).forEach(function (id) {
+          var task = dashboardTaskEntity(id);
+          if (!task || Number(task.creator_user_id) !== Number(currentUserId)) return;
+          if (task.assignee_mode !== "volunteer" && task.assignee_mode !== "confirm") return;
+          var state = volunteerState(task);
+          var pending = Number((task.volunteer || {}).invitee_count || 0) - state.count;
+          if (pending <= 0 || state.filled || taskAggregateStatusState(task) === "complete") return;
+          var meta = todoMetaFor(task.project_id, task.group_id);
+          if (!checkboxState("data-todo-division", meta.divisionId || "none") ||
+              !checkboxState("data-todo-project", task.project_id) ||
+              (task.group_id && !checkboxState("data-todo-group", task.group_id))) return;
+          var label = state.confirmation ? "Assignment confirmation" : "Volunteer request";
+          rows.push('<div class="todo-pending-row" data-pending-task="' + escapeHtml(id) + '"><button type="button" class="todo-active-task-title" data-active-task-open="' +
+            escapeHtml(id) + '" data-task-title="' + escapeHtml(task.title) + '" data-project-name="' + escapeHtml(meta.projectName) + '">' +
+            escapeHtml(task.title) + '</button><span class="todo-active-task-meta">' + label + ' · ' + pending + ' pending</span>' + responseAvatarsHtml(task) + '</div>');
+        });
+        var html = rows.join("");
+        var list = section.querySelector("[data-todo-pending-list]");
+        if (list._pendingHtml !== html) {
+          list.innerHTML = html;
+          list._pendingHtml = html;
+        }
+        section.hidden = !rows.length;
+      }
+
       function applyFilters() {
+        renderPendingRequests();
         var assigneeSelections = selectedAssigneeKeys();
         var completedSelections = selectedCompletedWindows();
         var showCompleted = showCompletedMaster ? showCompletedMaster.checked : true;
@@ -31892,8 +32099,14 @@
           if (taskId) activeTaskOrder[taskId] = index;
         });
         var visibleRows = Array.from(todoBoard.querySelectorAll(".todo-date-group .todo-item:not(.is-filtered)"));
+        var pendingRows = Array.from(pane.querySelectorAll("[data-pending-task]"));
+        var pendingIds = new Set(pendingRows.map(function (row) { return row.dataset.pendingTask; }));
+        visibleRows = pendingRows.concat(visibleRows.filter(function (row) {
+          return !pendingIds.has(row.dataset.taskId) || volunteerState(dashboardTaskEntity(row.dataset.taskId)).pending;
+        }));
         var records = visibleRows.map(function (row, sourceIndex) {
-          var taskId = String(row.getAttribute("data-task-id") || "");
+          var awaiting = row.hasAttribute("data-pending-task");
+          var taskId = awaiting ? row.dataset.pendingTask : row.dataset.taskId;
           var task = dashboardTaskEntity(taskId);
           if (!task) return null;
           var meta = todoMetaFor(task.project_id, task.group_id);
@@ -31902,7 +32115,11 @@
           var bucketKey = String(bucketGroup && bucketGroup.getAttribute("data-todo-date-key") || "none");
           var bucketHeading = bucketGroup ? bucketGroup.querySelector(".todo-date-heading") : null;
           var bucketLabel = String(bucketHeading && bucketHeading.textContent || "Tasks").trim();
-          var isActive = bucketKey !== "urgent" && bucketKey !== "volunteer" && Object.prototype.hasOwnProperty.call(activeTaskOrder, taskId);
+          if (awaiting) {
+            bucketKey = "awaiting";
+            bucketLabel = "Awaiting responses";
+          }
+          var isActive = !awaiting && bucketKey !== "urgent" && bucketKey !== "volunteer" && Object.prototype.hasOwnProperty.call(activeTaskOrder, taskId);
           if (isActive) {
             bucketKey = "active";
             bucketLabel = "Active Tasks";
@@ -31929,7 +32146,8 @@
               locked: !!task.locked,
               dependents: Array.isArray(task.dependents) ? task.dependents : [],
               github_meta: task.github_meta || null,
-              todo_check_html: task.github_meta ? "" : renderTodoChecklistControl(task),
+              response_avatars_html: awaiting ? responseAvatarsHtml(task) : "",
+              todo_check_html: awaiting || task.github_meta ? "" : renderTodoChecklistControl(task),
               group_id: "todo-bucket:" + bucketKey,
               group_name: bucketLabel,
               todo_bucket: bucketKey,
@@ -31939,6 +32157,7 @@
         }).filter(Boolean);
         records.sort(function (a, b) {
           function priority(record) {
+            if (record.item.todo_bucket === "awaiting") return -2;
             if (record.item.todo_bucket === "volunteer") return -1;
             if (record.item.todo_bucket === "urgent") return 0;
             if (record.item.todo_bucket === "active") return 1;

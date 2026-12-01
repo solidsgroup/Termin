@@ -72,6 +72,7 @@ from app.realtime import (
     emit_sidebar_reordered,
     emit_task_comment_created,
     emit_task_notification_updates,
+    emit_notification_state,
     emit_tasks_updated,
     emit_task_updated,
     emit_user_notification_preview,
@@ -1497,6 +1498,8 @@ def _queue_collaborator_task_action_notification(
     exclude_user_id = collaborator.user_id if collaborator.user_id else None
     queue_task_notifications(
         task,
+        # Response-mode acceptances already have a specific creator notification.
+        exclude_creator=normalized_action == "accept" and task_assignee_mode(task) in {"volunteer", "confirm"},
         exclude_user_id=exclude_user_id,
         kind=kind,
         detail_payload=detail_payload,
@@ -1536,7 +1539,8 @@ def _serialize_portal_comment(comment: TaskComment, users: dict[int, User], coll
     }
 
 
-def _apply_invite_response(invite: Invite, action: str, calendar_opt_in: bool) -> None:
+def _apply_invite_response(invite: Invite, action: str, calendar_opt_in: bool) -> int | None:
+    notify_creator = None
     task = Task.query.get(invite.task_id) if invite.task_id else None
     if task and task_assignee_mode(task) in {"volunteer", "confirm"}:
         task = lock_volunteer_task(task.id)
@@ -1552,14 +1556,15 @@ def _apply_invite_response(invite: Invite, action: str, calendar_opt_in: bool) -
             invite.status = "sent"
             invite.calendar_opt_in = False
             task.updated_at = datetime.utcnow()
-            return
+            return None
         if action == "accept":
             confirmed, error = confirm_volunteer(task, assignment)
             if error:
                 abort(409, description=error)
-            if confirmed and task.creator_user_id:
+            if confirmed and task.creator_user_id and task.creator_user_id != assignment.user_id:
                 collaborator = CollaboratorProfile.query.filter_by(email=invite.email).first()
                 detail = _task_notification_collaborator_payload(collaborator) if collaborator else {"actor_name": invite.email}
+                notify_creator = task.creator_user_id
                 queue_user_notification(user_id=task.creator_user_id, kind="assignment_confirmed" if task_assignee_mode(task) == "confirm" else "volunteer_accepted", task_id=task.id, detail_payload=detail)
         elif action == "decline":
             if task.locked:
@@ -1580,6 +1585,7 @@ def _apply_invite_response(invite: Invite, action: str, calendar_opt_in: bool) -
         assignment = Assignment.query.get(invite.assignment_id)
         if assignment:
             assignment.status = "accepted" if invite.status == "accepted" else "denied"
+    return notify_creator
 
 
 def _ensure_assignment_invite(assignment: Assignment, calendar_opt_in: bool = False) -> Invite:
@@ -3342,9 +3348,11 @@ def respond_invite(token: str):
 
     action = request.form.get("action")
     calendar_opt_in = request.form.get("calendar_opt_in") == "on"
-    _apply_invite_response(invite, action, calendar_opt_in)
+    notify_creator = _apply_invite_response(invite, action, calendar_opt_in)
 
     db.session.commit()
+    if notify_creator:
+        emit_notification_state(notify_creator)
     task = Task.query.get(invite.task_id) if invite.task_id else None
     if invite.status == "accepted" and invite.calendar_opt_in and task:
         _safe_ensure_task_event(task.id, invite.email)
@@ -3382,8 +3390,10 @@ def quick_respond_invite(token: str, action: str):
             cancel_href=url_for("ui.view_invite", token=token),
         )
 
-    _apply_invite_response(invite, action, False)
+    notify_creator = _apply_invite_response(invite, action, False)
     db.session.commit()
+    if notify_creator:
+        emit_notification_state(notify_creator)
 
     task = Task.query.get(invite.task_id) if invite.task_id else None
     collaborator = CollaboratorProfile.query.filter_by(email=invite.email).first()
@@ -3617,9 +3627,14 @@ def quick_collaborator_bulk_action(token: str, action: str):
         Invite.id.in_(invite_ids),
         Invite.email == collaborator.email,
     ).all()
+    creators = set()
     for invite in invites:
-        _apply_invite_response(invite, action, False)
+        notify_creator = _apply_invite_response(invite, action, False)
+        if notify_creator:
+            creators.add(notify_creator)
     db.session.commit()
+    for creator_id in creators:
+        emit_notification_state(creator_id)
     return redirect(url_for("ui.collaborator_portal", token=token))
 
 

@@ -442,21 +442,20 @@ def queue_user_notification(
     task = Task.query.get(task_id) if task_id else None
     push_enabled = user_notification_channel_enabled(user_id, event_key, "push", task=task)
     email_enabled = user_notification_channel_enabled(user_id, event_key, "email", task=task)
-    if not push_enabled and not email_enabled:
+    individual_response = kind in {"volunteer_accepted", "assignment_confirmed"}
+    if not individual_response and not push_enabled and not email_enabled:
         return
     now = datetime.utcnow()
     detail_json = _dump_notification_data(detail_payload)
-    existing_query = TaskNotification.query.filter_by(user_id=user_id, kind=kind)
-    if task_id is None:
-        existing_query = existing_query.filter(TaskNotification.task_id.is_(None))
-    else:
-        existing_query = existing_query.filter_by(task_id=task_id)
-    existing = (
-        existing_query
-        .filter(TaskNotification.read_at.is_(None))
-        .order_by(TaskNotification.created_at.desc(), TaskNotification.id.desc())
-        .first()
-    )
+    existing = None
+    # Each successful response is its own inbox event. The response transition
+    # is already serialized and idempotent before it reaches this point.
+    if not individual_response:
+        existing = (
+            TaskNotification.query.filter_by(user_id=user_id, kind=kind, task_id=task_id, read_at=None)
+            .order_by(TaskNotification.created_at.desc(), TaskNotification.id.desc())
+            .first()
+        )
     if existing:
         existing.created_at = now
         existing.comment_id = comment_id
@@ -1727,12 +1726,13 @@ def queue_task_notifications(
     comment_id: int | None = None,
     detail_payload: dict | None = None,
     defer_push: bool = False,
+    exclude_creator: bool = False,
 ) -> None:
     now = datetime.utcnow()
     detail_json = _dump_notification_data(detail_payload)
     event_key = notification_event_key_for_kind(kind, task_id=task.id, project_id=task.project_id, group_id=task.group_id)
     for recipient_id in _task_notification_user_ids(task):
-        if exclude_user_id and recipient_id == exclude_user_id:
+        if recipient_id == exclude_user_id or (exclude_creator and recipient_id == task.creator_user_id):
             continue
         push_enabled = user_notification_channel_enabled(recipient_id, event_key, "push", task=task)
         email_enabled = user_notification_channel_enabled(recipient_id, event_key, "email", task=task)
