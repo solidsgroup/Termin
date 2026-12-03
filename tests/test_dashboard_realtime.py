@@ -40,7 +40,7 @@ from app.canvas_sync import CanvasAssignment, CanvasCourse, CanvasSyncError, app
 from app.google_drive_sync import GoogleDriveComment, GoogleDriveFile, apply_google_drive_file, fetch_google_drive_file
 from app.extensions import db, socketio
 from app.info_utils import load_info_payload, normalize_info_payload
-from app.models import Assignment, CalendarAccount, CanvasAssignmentLink, DevMailboxMessage, ExternalIdentity, GoogleDriveCommentLink, GoogleDriveIntegration, Group, Project, ProjectMember, ProjectTeamShare, Task, TaskComment, TaskFollower, TaskPrerequisite, TaskUserStatus, TeamInvite, User, UserEmail
+from app.models import Assignment, CalendarAccount, CanvasAssignmentLink, DevMailboxMessage, Division, ExternalIdentity, GoogleDriveCommentLink, GoogleDriveIntegration, Group, Project, ProjectMember, ProjectSidebarPreference, ProjectTeamShare, Task, TaskComment, TaskFollower, TaskPrerequisite, TaskUserStatus, TeamInvite, User, UserEmail
 from app.realtime import emit_task_updated
 from app.task_status import task_status_meta
 
@@ -116,6 +116,25 @@ class DashboardRealtimeTestCase(unittest.TestCase):
         db.session.add(assignment)
         db.session.commit()
         return assignment
+
+    def test_delete_division_detaches_legacy_project_and_preserves_tasks(self):
+        with self.app.app_context():
+            owner = self.create_user("division-owner@example.com")
+            division = Division(owner_id=owner.id, name="Old division")
+            db.session.add(division)
+            project = self.create_project(owner)
+            project.division_id = division.id
+            pref = ProjectSidebarPreference(user_id=owner.id, project_id=project.id, division_id=division.id)
+            db.session.add(pref)
+            task = self.create_task(project, "Keep this task")
+            owner_id, division_id, project_id, task_id, pref_id = owner.id, division.id, project.id, task.id, pref.id
+        self.login(self.client, owner_id)
+        self.assertEqual(self.client.delete(f"/api/divisions/{division_id}").status_code, 200)
+        with self.app.app_context():
+            self.assertIsNone(db.session.get(Division, division_id))
+            self.assertIsNone(db.session.get(Project, project_id).division_id)
+            self.assertIsNone(db.session.get(ProjectSidebarPreference, pref_id).division_id)
+            self.assertEqual(db.session.get(Task, task_id).project_id, project_id)
 
     def test_assignment_count_auto_mode_and_manual_override(self):
         with self.app.app_context():

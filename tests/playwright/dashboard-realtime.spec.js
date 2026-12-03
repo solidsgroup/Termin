@@ -663,6 +663,47 @@ test.describe('dashboard and realtime flows', () => {
     await steps.step('Refresh the page and verify the URL stays on /dashboard with the Owner greeting visible.', page);
   });
 
+  test('deleting a division preserves its projects in Other Projects', async ({ page, request }) => {
+    const state = await fetchSeedState(request);
+    await login(page, state.owner.email, state.owner.password);
+    expect((await page.request.post('/divisions', { form: { name: 'Archive & Review' } })).ok()).toBeTruthy();
+    await page.goto('/tree/project/' + state.project.id);
+    const division = page.locator('[data-tree-division-row]').filter({ hasText: 'Archive & Review' });
+    const id = await division.getAttribute('data-tree-division-row');
+    const project = page.locator('[data-tree-project-node="' + state.project.id + '"]');
+    const projectRow = project.locator('[data-tree-project-row]');
+    await projectRow.click({ button: 'right' });
+    await page.locator('#context-menu [data-action="delete"]').click();
+    const projectDialog = page.getByRole('dialog', { name: 'Delete project “Realtime Project”?' });
+    await expect(projectDialog).toContainText('Its groups and tasks will also be deleted.');
+    await projectDialog.getByRole('button', { name: 'Cancel' }).click();
+
+    await projectRow.click({ button: 'right' });
+    await page.locator('#context-menu [data-action="move"]').click();
+    const moveDialog = page.getByRole('dialog', { name: 'Move project “Realtime Project”' });
+    await moveDialog.getByLabel('Destination').selectOption(id);
+    await moveDialog.getByRole('button', { name: 'Move project' }).click();
+    await expect(project).toHaveAttribute('data-tree-division-id', id);
+    await division.click({ button: 'right' });
+    const deleteAction = page.locator('#context-menu [data-action="delete"]');
+    await deleteAction.click();
+    const confirmation = page.getByRole('dialog', { name: 'Delete division “Archive & Review”?' });
+    await expect(confirmation).toContainText('Its projects will move to Other Projects.');
+    await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(confirmation).toHaveCount(0);
+    await expect(division).toBeVisible();
+    await division.click({ button: 'right' });
+    await deleteAction.click();
+    await confirmation.getByRole('button', { name: 'Delete division' }).click();
+    await expect(division).toHaveCount(0);
+    await expect(project).toHaveAttribute('data-tree-division-id', 'none');
+    await page.waitForLoadState('networkidle');
+    await page.reload();
+    await expect(division).toHaveCount(0);
+    await expect(project).toHaveAttribute('data-tree-division-id', 'none');
+  });
+
   test('project checkmark ignores explicit No assignee placeholders', async ({ page, request }) => {
     const state = await fetchSeedState(request);
     await login(page, state.owner.email, state.owner.password);

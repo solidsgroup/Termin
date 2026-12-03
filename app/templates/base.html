@@ -136,6 +136,20 @@
     </script>
   </head>
   <body class="is-page-loading" data-theme="{{ active_theme }}" data-theme-family="{{ active_theme_name }}" data-current-view="{{ current_view or '' }}">
+    <template id="termin-dialog-template">
+      <dialog class="termin-dialog">
+        <form>
+          <h2></h2>
+          <p></p>
+          <label hidden></label>
+          <div class="termin-dialog-actions">
+            <button type="button" class="btn secondary" data-dialog-cancel>Cancel</button>
+            <button type="submit" class="btn"></button>
+          </div>
+        </form>
+      </dialog>
+    </template>
+    <script src="{{ asset_url('dialogs.js') }}"></script>
     <header>
       <div class="header-brand">
         {% if current_view is defined and current_view in ['dashboard', 'tree', 'todo', 'inbox', 'problems'] %}
@@ -1477,7 +1491,7 @@
           showInstallMessage(message);
           if (window.matchMedia && window.matchMedia("(max-width: 900px)").matches) {
             window.setTimeout(function () {
-              window.alert(message);
+              window.terminDialog.notice("Install Termin", message);
             }, 0);
           }
         }

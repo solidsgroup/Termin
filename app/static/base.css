@@ -11961,3 +11961,20 @@ body[data-theme="light"] .color-custom-row input[type="color"] {
 [data-collab-volunteer].is-response-needed:not(:disabled):hover {
   background: #1d4ed8;
 }
+
+.termin-dialog {
+  width: min(28rem, calc(100vw - 2rem));
+  box-sizing: border-box;
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+.termin-dialog::backdrop { background: #0008; }
+.termin-dialog h2 { margin: 0; font-size: 1.15rem; }
+.termin-dialog p { white-space: pre-line; }
+.termin-dialog label:not([hidden]) { display: grid; gap: .4rem; margin-top: 1rem; }
+.termin-dialog-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
+.termin-dialog [hidden] { display: none; }

@@ -1656,6 +1656,7 @@
   <p class="poll-results-legend">Check = selected. Dash = not selected or awaiting response. Red names = awaiting response. Click a body cell to highlight its row, or a header cell to highlight its column. Click again to clear. Any number can be highlighted. Use the sort arrows to sort or reverse; the arrow beside # restores the original option order.</p>
 </dialog>
 
+<script src="{{ asset_url('project-menu.js') }}"></script>
 <div id="context-menu" class="context-menu">
   <button data-action="add-project">Add Project</button>
   <div class="context-menu-submenu context-menu-add-group-submenu" data-group-create-context-submenu>
@@ -3445,6 +3446,22 @@
       }
 
       function removeDivisionLocal(divisionId) {
+        var treeNode = document.querySelector('[data-tree-division-node="' + divisionId + '"]');
+        if (treeNode) {
+          treeNode.querySelectorAll("[data-tree-project-node]").forEach(function (project) {
+            var other = ensureTreeOtherProjectsNode();
+            project.dataset.treeDivisionId = "none";
+            project.style.setProperty("--division-color", "#2a3442");
+            other.querySelector(".todo-tree-children").appendChild(project);
+          });
+          treeNode.remove();
+        }
+        document.querySelectorAll('[data-tree-project-board][data-tree-division-id="' + divisionId + '"]').forEach(function (board) {
+          board.dataset.treeDivisionId = "none";
+        });
+        removeDivisionOptionLocal(divisionId);
+        removeTodoDivisionNode(divisionId);
+        if (typeof window.__refreshTreeSelectionState === "function") window.__refreshTreeSelectionState();
         var divisionNode = document.querySelector('[data-sidebar-division="' + divisionId + '"]');
         if (!divisionNode) return false;
         var stackItem = divisionNode.closest('.sidebar-stack-item[data-sidebar-item="division:' + divisionId + '"]');
@@ -4193,6 +4210,8 @@
             targetDirectList.appendChild(node);
           } else if (isTeamProject && node.parentNode !== targetTeamList) {
             targetTeamList.appendChild(node);
+          } else if (divisionChildren && node.parentNode !== divisionChildren) {
+            divisionChildren.appendChild(node);
           }
         } else if (isDirectProject) {
           targetDirectList.appendChild(node);
@@ -6815,6 +6834,12 @@
         if (!todoTree) return false;
         var node = todoTree.querySelector('.todo-tree-node[data-division-id="' + divisionId + '"]:not(.is-project)');
         if (!node) return false;
+        node.querySelectorAll(".is-project[data-project-id]").forEach(function (project) {
+          updateTodoDivisionNode({ id: "none", name: "Other Projects", color: "#2a3442" });
+          var name = project.querySelector(".todo-tree-label").textContent;
+          updateTodoProjectNode({ id: project.dataset.projectId, name: name }, "none", "#2a3442");
+          updateTodoItemProjectMeta(project.dataset.projectId, name, "none", "#2a3442");
+        });
         node.remove();
         return true;
       }
@@ -6965,41 +6990,6 @@
                   : (action === "move" ? type === "project" : action !== "color");
           button.style.display = show ? "" : "none";
         });
-      }
-
-      function promptProjectDivisionMove(projectId) {
-        if (!projectId) return;
-        var options = ["0) Uncategorized"];
-        divisionOptions.forEach(function (division, index) {
-          options.push(String(index + 1) + ") " + division.name);
-        });
-        var choice = window.prompt("Move project to:\n" + options.join("\n"));
-        if (choice === null) return;
-        var value = choice.trim();
-        var divisionId = null;
-        if (value === "" || value === "0") {
-          divisionId = null;
-        } else if (/^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= divisionOptions.length) {
-          divisionId = divisionOptions[Number(value) - 1].id;
-        } else {
-          return;
-        }
-        fetch("/api/projects/" + projectId, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({ division_id: divisionId }),
-        })
-          .then(function (res) { return res.json().catch(function () { return {}; }); })
-          .then(function (data) {
-            if (!data || !data.id) throw new Error("Failed to move project");
-            if (typeof window.__moveProjectSidebarLocal === "function") {
-              window.__moveProjectSidebarLocal(String(projectId), data.division_id);
-            }
-          })
-          .catch(function (error) {
-            console.error("promptProjectDivisionMove failed", error);
-          });
       }
 
       function moveDivisionLocal(divisionId, direction) {
@@ -7240,7 +7230,7 @@
           }
           return;
         } else if (action === "move") {
-          promptProjectDivisionMove(id);
+          window.terminProjectMenu.moveProject(id);
         } else if (action === "move-up" || action === "move-down") {
           var shiftDirection = action === "move-up" ? "up" : "down";
           moveDivisionLocal(id, shiftDirection);
@@ -7304,27 +7294,7 @@
               console.error("duplicate failed", error);
             });
         } else if (action === "delete") {
-          if (!window.confirm("Delete this item?")) return;
-          var deleteUrl = contextType === "project"
-            ? "/api/projects/" + id
-            : contextType === "group"
-              ? "/api/groups/" + id
-              : "/api/divisions/" + id;
-          fetch(deleteUrl, { method: "DELETE", credentials: "same-origin" })
-            .then(function (res) { return res.json().catch(function () { return {}; }); })
-            .then(function (data) {
-              if (!data || data.status !== "deleted") throw new Error("Delete failed");
-              if (contextType === "project" && typeof window.__removeProjectLocal === "function") {
-                window.__removeProjectLocal(String(id));
-              } else if (contextType === "group" && typeof window.__removeGroupLocal === "function") {
-                window.__removeGroupLocal(String(id));
-              } else if (contextType === "division" && typeof window.__removeDivisionLocal === "function") {
-                window.__removeDivisionLocal(String(id));
-              }
-            })
-            .catch(function (error) {
-              console.error("delete failed", error);
-            });
+          window.terminProjectMenu.deleteEntity(contextType, id);
         }
         hideContextMenu();
       }, true);
@@ -7645,8 +7615,7 @@
             var data = result.data || {};
             if (!result.ok) {
               console.error("sendAssignmentLinks bulk failed", data);
-              window.alert(data.error || "Could not send assignment links.");
-              return;
+              return terminDialog.notice("Assignment links", data.error || "Could not send assignment links.");
             }
             if (!data.assignment_ids) return;
             data.assignment_ids.forEach(updateSendLinkBadge);
@@ -7665,8 +7634,7 @@
               var data = result.data || {};
               if (!result.ok) {
                 console.error("sendAssignmentLink failed", assignmentId, data);
-                window.alert(data.error || "Could not send assignment link.");
-                return;
+                return terminDialog.notice("Assignment link", data.error || "Could not send assignment link.");
               }
               if (!data.status) return;
               updateSendLinkBadge(assignmentId);
@@ -8590,12 +8558,12 @@
         body: JSON.stringify({ target_type: targetType, target_id: Number(targetId), email }),
       })
         .then((res) => res.json().catch(() => ({})).then((data) => ({ ok: res.ok, status: res.status, data })))
-        .then((result) => {
+        .then(async (result) => {
           if (result.data && result.data.requires_project_member) {
             const project = result.data.project || {};
             const shareUser = result.data.user || {};
             const label = shareUser.display_name || shareUser.email || "This user";
-            const shouldAdd = window.confirm(label + " must be added to " + (project.name || "this project") + " before assignment.\n\nAdd them to the project?");
+            const shouldAdd = await terminDialog.show({ title: "Add project member?", message: label + " needs access to " + (project.name || "this project") + " before assignment.", action: "Add member" });
             if (!shouldAdd || !project.id || !shareUser.id) {
               return result.data;
             }
@@ -10453,7 +10421,6 @@
     const dashboardUserAvatar = {{ (user.avatar_url or "")|tojson }};
     const quickTaskDefaultSelfProjectId = {{ self_direct_project_id|tojson }};
     window.__ganttExportPalette = {{ division_palette|tojson }};
-    const divisionOptions = {{ division_options|tojson }};
     const contextMenu = document.getElementById("context-menu");
     const colorSubmenu = contextMenu ? contextMenu.querySelector("[data-division-color-context-submenu]") : null;
     const groupCreateContextSubmenu = contextMenu ? contextMenu.querySelector("[data-group-create-context-submenu]") : null;
@@ -10701,39 +10668,7 @@
       return true;
     };
 
-    const promptProjectDivisionMove = (projectId) => {
-      if (!projectId) return;
-      const options = ["0) Uncategorized"];
-      divisionOptions.forEach((division, index) => {
-        options.push(`${index + 1}) ${division.name}`);
-      });
-      const choice = prompt(`Move project to:\n${options.join("\n")}`);
-      if (choice === null) return;
-      const value = choice.trim();
-      let divisionId = null;
-      if (value === "" || value === "0") {
-        divisionId = null;
-      } else if (/^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= divisionOptions.length) {
-        divisionId = divisionOptions[Number(value) - 1].id;
-      } else {
-        return;
-      }
-      fetch(`/api/projects/${projectId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ division_id: divisionId }),
-      })
-        .then((res) => res.json().catch(() => ({})))
-        .then((data) => {
-          if (!data || !data.id) throw new Error("Failed to move project");
-          if (typeof window.__moveProjectSidebarLocal === "function") {
-            window.__moveProjectSidebarLocal(String(projectId), data.division_id);
-          }
-        })
-        .catch((error) => {
-          console.error("promptProjectDivisionMove failed", error);
-        });
-    };
+
 
     const shareContextIsTeam = () => {
       if (!shareContext || !shareContext.id) return false;
@@ -12665,7 +12600,7 @@
           return;
         }
         if (action === "move") {
-          promptProjectDivisionMove(id);
+          window.terminProjectMenu.moveProject(id);
         }
         if (action === "move-up" || action === "move-down") {
           const shiftDirection = action === "move-up" ? "up" : "down";
@@ -12729,28 +12664,7 @@
             });
         }
         if (action === "delete") {
-          if (!confirm("Delete this item?")) return;
-          const url =
-            contextType === "project" || contextType === "direct_project"
-              ? `/api/projects/${id}`
-              : contextType === "group"
-                ? `/api/groups/${id}`
-                : `/api/divisions/${id}`;
-          fetch(url, { method: "DELETE" })
-            .then((res) => res.json().catch(() => ({})))
-            .then((data) => {
-              if (!data || data.status !== "deleted") throw new Error("Delete failed");
-              if (contextType === "project" && typeof window.__removeProjectLocal === "function") {
-                window.__removeProjectLocal(String(id));
-              } else if (contextType === "group" && typeof window.__removeGroupLocal === "function") {
-                window.__removeGroupLocal(String(id));
-              } else if (contextType === "division" && typeof window.__removeDivisionLocal === "function") {
-                window.__removeDivisionLocal(String(id));
-              }
-            })
-            .catch((error) => {
-              console.error("delete failed", error);
-            });
+          window.terminProjectMenu.deleteEntity(contextType, id);
         }
         hideContextMenu();
       });
@@ -13569,13 +13483,20 @@
     }
 
     document.querySelectorAll("[data-info-command]").forEach((button) => {
-      button.addEventListener("click", () => {
+      button.addEventListener("click", async () => {
         if (!infoEditor) return;
         const command = button.getAttribute("data-info-command");
         infoEditor.focus();
         if (command === "createLink") {
-          const url = prompt("URL");
+          const selection = window.getSelection();
+          const range = selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+          const url = await terminDialog.show({ title: "Insert link", field: "URL", action: "Insert link" });
           if (!url || !url.trim()) return;
+          infoEditor.focus();
+          if (range && infoEditor.contains(range.commonAncestorContainer)) {
+            selection.removeAllRanges();
+            selection.addRange(range);
+          }
           document.execCommand("createLink", false, url.trim());
           return;
         }
@@ -21382,25 +21303,25 @@
       updateDrawerLoadingUi();
     }
 
-    function createSettingsAssignment(email) {
-      if (!currentTaskId) return Promise.resolve(null);
+    function createSettingsAssignment(email, targetTaskId = currentTaskId) {
+      if (!targetTaskId) return Promise.resolve(null);
       return fetch("/api/assignments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({ target_type: "task", target_id: Number(currentTaskId), email: email }),
+        body: JSON.stringify({ target_type: "task", target_id: Number(targetTaskId), email: email }),
       })
         .then(function (res) {
           return res.json().catch(function () { return {}; }).then(function (data) {
             return { ok: res.ok, status: res.status, data: data };
           });
         })
-        .then(function (result) {
+        .then(async function (result) {
           if (result && result.data && result.data.requires_project_member) {
             var project = result.data.project || {};
             var shareUser = result.data.user || {};
             var label = shareUser.display_name || shareUser.email || "This user";
-            var shouldAdd = window.confirm(label + " must be added to " + (project.name || "this project") + " before assignment.\n\nAdd them to the project?");
+            var shouldAdd = await terminDialog.show({ title: "Add project member?", message: label + " needs access to " + (project.name || "this project") + " before assignment.", action: "Add member" });
             if (!shouldAdd || !project.id || !shareUser.id) {
               return result;
             }
@@ -21419,7 +21340,7 @@
                 if (!shareResult.ok) {
                   return { ok: false, data: shareResult.data || { error: "Could not add user to project" } };
                 }
-                return createSettingsAssignment(email);
+                return createSettingsAssignment(email, targetTaskId);
               });
           }
           return result;
@@ -24684,16 +24605,14 @@
             return { ok: res.ok, data: data };
           });
         })
-        .then(function (result) {
+        .then(async function (result) {
           if (!result.ok) {
             throw new Error((result.data && result.data.error) || "Could not delete task");
           }
           var preview = result.data || {};
           if (preview.requires_confirm) {
-            var parts = [];
-            if (preview.invite_count > 0) parts.push(preview.invite_count + " sent links");
-            var message = "This task has " + parts.join(" and ") + ". Delete anyway?";
-            if (!confirm(message)) return false;
+            var links = preview.invite_count + (preview.invite_count === 1 ? " sent link" : " sent links");
+            if (!await terminDialog.remove("task", preview.title || "#" + normalizedTaskId, "This task has " + links + ".")) return false;
           }
           var snapshot = taskSnapshotForUndo(normalizedTaskId);
           pendingDeleteTasks[normalizedTaskId] = {
@@ -26968,7 +26887,7 @@
         currentTaskData = Object.assign({}, currentTaskData || {}, { task_type: "poll", poll: poll });
         schedulePollSettingsPersist();
       });
-      document.addEventListener("click", function (event) {
+      document.addEventListener("click", async function (event) {
         var moveButton = event.target.closest ? event.target.closest("[data-poll-option-move]") : null;
         if (moveButton) {
           event.preventDefault();
@@ -27002,9 +26921,11 @@
           });
           optionLabel = matchingOption && matchingOption.label ? String(matchingOption.label) : "this option";
         }
-        if (!window.confirm('Remove poll option "' + optionLabel + '"?')) {
+        const pollTaskId = currentTaskId;
+        if (!await terminDialog.remove("poll option", optionLabel || "#" + optionId) || currentTaskId !== pollTaskId) {
           return;
         }
+        poll = taskPollConfig(currentTaskData);
         poll.options = poll.options.filter(function (option) {
           return String(option.id || "") !== optionId;
         });
@@ -28391,7 +28312,7 @@
         }
       });
     }
-    listEl.addEventListener("click", function (event) {
+    listEl.addEventListener("click", async function (event) {
       var unreadButton = event.target.closest("[data-comment-unread]");
       if (unreadButton && currentEntityType === "task" && currentTaskId) {
         fetch("/api/tasks/" + currentTaskId + "/notifications/unread", {
@@ -28432,7 +28353,11 @@
       var deleteButton = event.target.closest('[data-comment-delete]');
       if (deleteButton && currentEntityId) {
         var deleteId = deleteButton.getAttribute('data-comment-delete');
-        if (!window.confirm('Delete this message?')) return;
+        const entityId = currentEntityId;
+        const entityType = currentEntityType;
+        const body = deleteButton.closest("[data-comment-id]")?.querySelector(".discussion-comment-body")?.textContent.trim();
+        const excerpt = body && body.length > 120 ? body.slice(0, 119) + "…" : body;
+        if (!await terminDialog.remove("message", excerpt || "#" + deleteId) || currentEntityId !== entityId || currentEntityType !== entityType) return;
         fetch(commentBaseUrl(currentEntityType, currentEntityId) + '/comments/' + deleteId, {
           method: 'DELETE',
           credentials: 'same-origin',
@@ -28455,7 +28380,11 @@
       if (deleteHistoryButton && currentEntityId) {
         var historyId = deleteHistoryButton.getAttribute('data-history-delete');
         if (!historyId) return;
-        if (!window.confirm('Delete this history entry?')) return;
+        const entityId = currentEntityId;
+        const entityType = currentEntityType;
+        const body = deleteHistoryButton.closest("[data-comment-id]")?.querySelector(".discussion-comment-body")?.textContent.trim();
+        const excerpt = body && body.length > 120 ? body.slice(0, 119) + "…" : body;
+        if (!await terminDialog.remove("history entry", excerpt || "#" + historyId) || currentEntityId !== entityId || currentEntityType !== entityType) return;
         fetch(historyBaseUrl(currentEntityType, currentEntityId) + '/history/' + historyId, {
           method: 'DELETE',
           credentials: 'same-origin',
@@ -29838,15 +29767,12 @@
       socket.on("division_deleted", function (data) {
         if (!data || !data.division_id) return;
         var divisionId = String(data.division_id);
+        Object.values(dashboardEntityMap("projects")).forEach(function (project) {
+          if (String(project.division_id) === divisionId) mergeDashboardEntity("projects", { id: project.id, division_id: null });
+        });
         removeDashboardEntity("divisions", divisionId);
         if (typeof window.__removeDivisionLocal === "function") {
           window.__removeDivisionLocal(divisionId);
-        }
-        if (typeof window.__removeDivisionOptionLocal === "function") {
-          window.__removeDivisionOptionLocal(divisionId);
-        }
-        if (typeof window.__removeTodoDivisionNode === "function") {
-          window.__removeTodoDivisionNode(divisionId);
         }
         if (typeof window.__applyTodoFilters === "function") window.__applyTodoFilters();
         if (typeof window.__updateTodoParentCheckboxes === "function") window.__updateTodoParentCheckboxes();
@@ -30559,6 +30485,13 @@
       }
 
       window.__refreshTreeSelectionState = function () {
+        if (currentSelection && currentSelection.type === "division" &&
+            !document.querySelector('[data-tree-division-row="' + CSS.escape(String(currentSelection.id)) + '"]')) {
+          var next = document.querySelector('[data-tree-division-row="none"] [data-tree-select-type]')
+            || document.querySelector("[data-tree-select-list] [data-tree-select-type]");
+          currentSelection = next ? buttonSelection(next) : null;
+          if (isTreeDashboardView()) syncTreeLocation(currentSelection, true);
+        }
         applyCollapsedState(loadState() || {});
         applySelection(currentSelection, { syncHistory: false });
         if (treeBoard && treeBoard.querySelector("[data-tree-project-board]")) {

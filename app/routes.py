@@ -4935,6 +4935,8 @@ def delete_division(division_id: int):
         pref.division_id = None
         pref.position = max_top_pos + offset
 
+    # Older projects can still reference their original division directly.
+    Project.query.filter_by(division_id=division.id).update({Project.division_id: None}, synchronize_session=False)
     db.session.delete(division)
     db.session.commit()
     emit_division_deleted(division.id, actor_user_id=user.id, recipient_user_id=user.id)
@@ -6251,6 +6253,7 @@ def delete_task(task_id: int):
     if request.args.get("preview") == "1":
         return {
             "preview": True,
+            "title": task.title,
             "requires_confirm": requires_confirm,
             "invite_count": invite_count,
         }, 200
