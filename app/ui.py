@@ -1872,6 +1872,7 @@ def _render_dashboard(route_view: str | None = None, route_project_id: int | Non
         project_status_map = all_project_status_map
         project_completed = len(project_tasks) > 1 and all(
             str((project_status_map.get(task.id) or {}).get("aggregate_state") or "").strip().lower() == "complete"
+            or task_assignee_mode(task) == "none"
             for task in project_tasks
         )
         project_groups = list(groups_by_project.get(project.id, []))

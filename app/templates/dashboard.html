@@ -2,7 +2,7 @@
 {% macro render_tree_project_complete_icon(project, tree_project_completion) %}
   {% set completion = tree_project_completion.get(project.id, {}) if tree_project_completion is defined else {} %}
   {% if completion.get('complete') %}
-    <span class="tree-project-complete-icon" data-tree-project-complete-icon title="All tasks complete" aria-label="All tasks complete"><i class="fa-regular fa-circle-check" aria-hidden="true"></i></span>
+    <span class="tree-project-complete-icon" data-tree-project-complete-icon title="All tasks are complete or marked No assignee" aria-label="All tasks are complete or marked No assignee"><i class="fa-regular fa-circle-check" aria-hidden="true"></i></span>
   {% endif %}
 {% endmacro %}
 {% macro render_project_item(project, selected_project, member_project_ids, user, project_viewers, shared_project_ids, shared_out_project_ids, top_level=False, color=None) %}
@@ -3531,7 +3531,7 @@
       }
 
       function treeProjectCompleteIconHtml(hidden) {
-        return '<span class="tree-project-complete-icon" data-tree-project-complete-icon title="All tasks complete" aria-label="All tasks complete"' + (hidden ? ' hidden' : '') + '><i class="fa-regular fa-circle-check" aria-hidden="true"></i></span>';
+        return '<span class="tree-project-complete-icon" data-tree-project-complete-icon title="All tasks are complete or marked No assignee" aria-label="All tasks are complete or marked No assignee"' + (hidden ? ' hidden' : '') + '><i class="fa-regular fa-circle-check" aria-hidden="true"></i></span>';
       }
 
 	      function buildTreeProjectNode(project, canManage) {
@@ -19659,7 +19659,7 @@
 
 
     function treeProjectCompleteIconHtml(hidden) {
-      return '<span class="tree-project-complete-icon" data-tree-project-complete-icon title="All tasks complete" aria-label="All tasks complete"' + (hidden ? ' hidden' : '') + '><i class="fa-regular fa-circle-check" aria-hidden="true"></i></span>';
+      return '<span class="tree-project-complete-icon" data-tree-project-complete-icon title="All tasks are complete or marked No assignee" aria-label="All tasks are complete or marked No assignee"' + (hidden ? ' hidden' : '') + '><i class="fa-regular fa-circle-check" aria-hidden="true"></i></span>';
     }
 
     function treeProjectCompletionDetails(projectId) {
@@ -19672,7 +19672,7 @@
       return {
         taskCount: tasks.length,
         complete: tasks.length > 1 && tasks.every(function (task) {
-          return String(taskAggregateStatusState(task) || "").trim().toLowerCase() === "complete";
+          return task.assignee_mode === "none" || String(taskAggregateStatusState(task) || "").trim().toLowerCase() === "complete";
         })
       };
     }

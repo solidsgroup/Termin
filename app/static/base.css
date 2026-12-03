@@ -2315,6 +2315,10 @@ body[data-theme="light"] .todo-assignee-menu {
   line-height: 1;
 }
 
+.tree-project-complete-icon[hidden] {
+  display: none;
+}
+
 .todo-tree-row.is-active .tree-project-complete-icon {
   color: #fff;
   background: transparent;

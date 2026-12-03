@@ -663,6 +663,37 @@ test.describe('dashboard and realtime flows', () => {
     await steps.step('Refresh the page and verify the URL stays on /dashboard with the Owner greeting visible.', page);
   });
 
+  test('project checkmark ignores explicit No assignee placeholders', async ({ page, request }) => {
+    const state = await fetchSeedState(request);
+    await login(page, state.owner.email, state.owner.password);
+    const response = await page.request.post('/projects', {
+      form: { name: 'Project completion check' },
+      maxRedirects: 0,
+    });
+    expect(response.status()).toBe(302);
+    const projectId = new URL(response.headers().location, page.url()).searchParams.get('project_id');
+    expect(projectId).toBeTruthy();
+    const work = await createTask(page, {
+      project_id: projectId, title: 'Assigned work', assignee_email: state.owner.email,
+    });
+    const placeholder = await createTask(page, { project_id: projectId, title: 'Placeholder' });
+    await patchTask(page, work.id, { status: 'complete' });
+    await page.goto(`/tree/project/${projectId}`);
+    const icon = page.locator(`[data-tree-project-row="${projectId}"] [data-tree-project-complete-icon]`);
+    await expect(icon).toBeHidden();
+
+    await patchTask(page, placeholder.id, { assignee_mode: 'none' });
+    await expect(icon).toBeVisible();
+    await page.reload();
+    await expect(icon).toBeVisible();
+    await patchTask(page, work.id, { status: 'open' });
+    await expect(icon).toBeHidden();
+    await patchTask(page, work.id, { status: 'complete' });
+    await expect(icon).toBeVisible();
+    await patchTask(page, placeholder.id, { assignee_mode: 'default' });
+    await expect(icon).toBeHidden();
+  });
+
   test('problem task alerts resolve intentional gaps and urgent tasks lead Todo', async ({ page, request }) => {
     const state = await fetchSeedState(request);
     const tomorrow = isoDateWithOffset(1);
