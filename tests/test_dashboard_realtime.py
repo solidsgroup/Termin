@@ -120,6 +120,25 @@ class DashboardRealtimeTestCase(unittest.TestCase):
         db.session.commit()
         return assignment
 
+    def test_mention_search_limits_results_within_the_discussion(self):
+        with self.app.app_context():
+            owner = self.create_user("owner@example.com")
+            member = self.create_user("zebra@example.com", "Zebra")
+            outsider = self.create_user("outsider@example.com")
+            project = self.create_project(owner, direct_peer=member)
+            task = self.create_task(project, "Unassigned", creator=owner)
+            db.session.add_all(User(email=f"early{i}@example.com", display_name=f"A{i}") for i in range(105))
+            db.session.add(UserEmail(user_id=member.id, email="secondary@example.com"))
+            db.session.commit()
+            owner_id, member_id, outsider_id, task_id = owner.id, member.id, outsider.id, task.id
+        url = f"/api/users?entity_type=task&entity_id={task_id}"
+        self.login(self.client, owner_id)
+        for query in ("", "example", "secondary"):
+            result = self.client.get(url + "&q=" + query)
+            self.assertEqual([u["id"] for u in result.get_json()["results"]], [member_id])
+        self.login(self.client, outsider_id)
+        self.assertEqual(self.client.get(url).status_code, 403)
+
     def test_chat_figures_follow_discussion_access_and_comment_lifetime(self):
         with self.app.app_context():
             owner = self.create_user("owner@example.com")

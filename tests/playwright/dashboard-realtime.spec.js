@@ -663,6 +663,24 @@ test.describe('dashboard and realtime flows', () => {
     await steps.step('Refresh the page and verify the URL stays on /dashboard with the Owner greeting visible.', page);
   });
 
+  test('typing @ in a task chat suggests project members even when the task has no assignee', async ({ page, request }) => {
+    const state = await fetchSeedState(request);
+    await login(page, state.owner.email, state.owner.password);
+    const task = await createTask(page, { project_id: state.project.id, title: 'Shared discussion', assignee_mode: 'none' });
+    await page.goto('/tree/project/' + state.project.id);
+    await page.locator(`[data-task-row-id="${task.id}"] [data-open-discussion]`).first().click();
+    const input = page.locator('#discussion-input');
+    await input.click();
+    await input.pressSequentially('@');
+    const menu = page.getByRole('menu', { name: 'Person mentions' });
+    const member = menu.getByRole('menuitem').filter({ hasText: state.member.email });
+    await expect(member).toBeVisible();
+    await input.pressSequentially(state.member.email.split('@')[0]);
+    await member.click();
+    await expect(input).toHaveValue(`@{${state.member.email}}`);
+    await expect(menu).toBeHidden();
+  });
+
   test('chat figure appears inline, survives reload and can be opened at full size', async ({ page, request }) => {
     const state = await fetchSeedState(request);
     await login(page, state.owner.email, state.owner.password);

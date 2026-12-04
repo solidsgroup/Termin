@@ -64,7 +64,7 @@ from app.discussion_history import (
 from app.github_sync import github_identity_for_user, schedule_github_sync_for_user, should_sync_github_issues
 from app.group_templates import serialize_group_template
 from app.group_assignments import group_assignment_candidate_users, serialize_group_assignment_members, sync_group_task_assignments
-from app.identity import find_user_by_email, normalize_email, search_users_by_identity
+from app.identity import find_user_by_email, normalize_email, search_users_by_identity, users_matching_identity
 from app.info_utils import _normalize_poll_meta, load_info_payload, normalize_info_payload, save_uploaded_file, sanitize_info_html
 from app.favicon_cache import cache_favicons_for_links
 from app.notification_preferences import user_notification_channel_enabled
@@ -5328,41 +5328,19 @@ def list_users():
     q = (request.args.get("q") or "").strip().lower()
     entity_type = (request.args.get("entity_type") or "").strip().lower()
     entity_id_raw = (request.args.get("entity_id") or "").strip()
-    entity_id = None
-    if entity_id_raw:
-        try:
-            entity_id = int(entity_id_raw)
-        except ValueError:
-            entity_id = None
-    limit = 100
-    if q:
-        users = search_users_by_identity(q, exclude_user_id=user.id, limit=limit)
-    else:
-        users = (
-            User.query.filter(User.id != user.id)
-            .order_by(User.display_name.asc(), User.email.asc())
-            .limit(limit)
-            .all()
-        )
-    if entity_type in {"task", "project", "group"} and entity_id:
-        allowed_user_ids: set[int] = set()
-        if entity_type == "task":
-            task = Task.query.get(entity_id)
-            if not task or not _can_access_task(user, task):
-                return {"error": "unauthorized"}, 403
-            allowed_user_ids = task_discussion_user_ids(task)
-        elif entity_type == "project":
-            project = Project.query.get(entity_id)
-            if not project or not _can_access_project(user, project.id):
-                return {"error": "unauthorized"}, 403
-            allowed_user_ids = project_discussion_user_ids(project.id)
-        else:
-            group = Group.query.get(entity_id)
-            if not group or not _can_access_project(user, group.project_id):
-                return {"error": "unauthorized"}, 403
-            allowed_user_ids = group_discussion_user_ids(group.id)
-        users = [u for u in users if int(u.id) in allowed_user_ids]
-    active_theme_name = normalize_theme_name(getattr(user, "theme_name", None) or DEFAULT_THEME_NAME)
+    users_query = users_matching_identity(q) if q else User.query
+    users_query = users_query.filter(User.id != user.id)
+    if entity_type or entity_id_raw:
+        models = {"task": Task, "project": Project, "group": Group}
+        entity_id = request.args.get("entity_id", type=int)
+        if entity_type not in models or entity_id is None or not 0 < entity_id < 2**63:
+            return {"error": "invalid discussion"}, 400
+        entity = db.session.get(models[entity_type], entity_id)
+        project_id = entity.id if entity and entity_type == "project" else getattr(entity, "project_id", None)
+        if not project_id or not _can_access_project(user, project_id):
+            return {"error": "unauthorized"}, 403
+        users_query = users_query.filter(User.id.in_(project_access_user_ids(project_id)))
+    users = users_query.order_by(User.display_name.asc(), User.email.asc()).limit(100).all()
     user_ids = [u.id for u in users]
     email_rows = (
         UserEmail.query.filter(UserEmail.user_id.in_(user_ids)).order_by(UserEmail.is_primary.desc(), UserEmail.email.asc()).all()

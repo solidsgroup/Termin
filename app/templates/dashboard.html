@@ -28045,7 +28045,7 @@
     function closeDiscussionMentionMenu() {
       if (!mentionMenuEl) return;
       mentionMenuEl.classList.remove("is-open");
-      discussionMentionState = { options: [], activeIndex: 0, start: null, end: null, query: "", requestId: discussionMentionState.requestId };
+      discussionMentionState = { options: [], activeIndex: 0, start: null, end: null, query: "", requestId: discussionMentionState.requestId + 1 };
     }
     function renderDiscussionMentionMenu() {
       if (!mentionMenuEl) return;
@@ -28054,7 +28054,7 @@
         return '<button class="discussion-mention-option' + (index === discussionMentionState.activeIndex ? ' is-active' : '') + '" type="button" data-discussion-mention-email="' + escapeHtml(option.email) + '" role="menuitem">' +
           '<span class="discussion-mention-avatar">' +
             (option.avatar_url
-              ? '<img src="' + escapeHtml(option.avatar_url) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.parentNode.textContent=' + JSON.stringify(initial) + '; this.remove();" />'
+              ? '<img src="' + escapeHtml(option.avatar_url) + '" alt="' + escapeHtml(initial) + '" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.replaceWith(this.alt)" />'
               : escapeHtml(initial)) +
           '</span>' +
           '<span class="discussion-mention-copy">' +
@@ -28062,7 +28062,7 @@
             '<span class="discussion-mention-email">' + escapeHtml(option.email) + '</span>' +
           '</span>' +
         '</button>';
-      }).join("");
+      }).join("") || '<span class="footer-note" role="status">' + (discussionMentionState.query ? "No matching people." : "No other people have access to this discussion.") + "</span>";
     }
     function openDiscussionMentionMenu(options, state) {
       if (!mentionMenuEl) return;
@@ -28116,24 +28116,21 @@
       }
       var requestId = discussionMentionState.requestId + 1;
       discussionMentionState.requestId = requestId;
+      var discussionType = currentEntityType;
+      var discussionId = currentEntityId;
+      if (!discussionType || !discussionId) return;
       var mentionUrl = "/api/users?q=" + encodeURIComponent(state.query);
-      if (currentEntityType && currentEntityId) {
-        mentionUrl += "&entity_type=" + encodeURIComponent(currentEntityType) + "&entity_id=" + encodeURIComponent(currentEntityId);
-      }
+      mentionUrl += "&entity_type=" + encodeURIComponent(discussionType) + "&entity_id=" + encodeURIComponent(discussionId);
       fetch(mentionUrl, { credentials: "same-origin" })
-        .then(function (res) { return res.json().catch(function () { return { results: [] }; }); })
+        .then(function (res) { if (!res.ok) throw new Error("Mention lookup failed"); return res.json(); })
         .then(function (data) {
           if (discussionMentionState.requestId !== requestId) return;
           var latestState = currentDiscussionMentionQuery();
-          if (!latestState) {
+          if (!latestState || latestState.query !== state.query || discussionType !== currentEntityType || discussionId !== currentEntityId) {
             closeDiscussionMentionMenu();
             return;
           }
           var options = buildDiscussionMentionOptions(data.results || []);
-          if (!options.length) {
-            closeDiscussionMentionMenu();
-            return;
-          }
           openDiscussionMentionMenu(options, latestState);
         })
         .catch(function () {

@@ -245,27 +245,19 @@ def claim_collaborator_profile(
     return user
 
 
+def users_matching_identity(query: str):
+    pattern = f"%{normalize_email(query)}%"
+    aliases = db.select(UserEmail.user_id).where(UserEmail.email.ilike(pattern))
+    return User.query.filter(or_(User.email.ilike(pattern), User.display_name.ilike(pattern), User.id.in_(aliases)))
+
+
 def search_users_by_identity(query: str, exclude_user_id: int | None = None, limit: int = 10) -> list[User]:
-    q = normalize_email(query)
-    if not q:
+    if not normalize_email(query):
         return []
-    alias_user_ids = [row.user_id for row in UserEmail.query.filter(UserEmail.email.ilike(f"%{q}%")).limit(limit * 2).all()]
-    clauses = [User.email.ilike(f"%{q}%"), User.display_name.ilike(f"%{q}%")]
-    if alias_user_ids:
-        clauses.append(User.id.in_(alias_user_ids))
-    users = User.query.filter(or_(*clauses)).limit(limit * 2).all()
-    deduped: list[User] = []
-    seen: set[int] = set()
-    for user in users:
-        if exclude_user_id and user.id == exclude_user_id:
-            continue
-        if user.id in seen:
-            continue
-        seen.add(user.id)
-        deduped.append(user)
-        if len(deduped) >= limit:
-            break
-    return deduped
+    users = users_matching_identity(query)
+    if exclude_user_id:
+        users = users.filter(User.id != exclude_user_id)
+    return users.limit(limit).all()
 
 
 def merge_users(*, target_user: User, source_user: User) -> None:
