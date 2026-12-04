@@ -1,0 +1,47 @@
+{% macro team_badge(name, icon, color, image=none, emoji=none, outline=true) -%}
+  <span class="meeting-team">
+    <span class="meeting-avatar meeting-team-avatar{% if image and not outline %} is-borderless{% endif %}" aria-hidden="true">
+      {% if not image or outline %}<svg viewBox="0 0 24 24" focusable="false"><rect x=".5" y=".5" width="23" height="23" rx="4" stroke="{{ color }}" fill="{{ color }}" fill-opacity=".2"/></svg>{% endif %}
+      {% if image %}<img src="{{ image }}" alt="" loading="lazy">{% elif emoji %}<span>{{ emoji }}</span>{% else %}<i class="fa-solid fa-{{ icon }}"></i>{% endif %}
+    </span>
+    <span>{{ name }}</span>
+  </span>
+{%- endmacro %}
+<div class="meeting-scroll" tabindex="0" role="region" aria-label="Meeting schedule rows">
+  <table class="meeting-schedule" aria-label="Meeting Schedule">
+    <thead>
+      <tr><th scope="col">Date</th><th scope="col">Title</th><th scope="col">Description</th><th scope="col">Assignees</th></tr>
+    </thead>
+    <tbody>
+      {% for task in tasks %}
+        {% set due = task.due_at.date() if task.due_at else none %}
+        {% set period = 'unscheduled' if not due else 'today' if due == today else 'past' if due < today else 'future' %}
+        <tr class="meeting-{{ period }}">
+          <td class="meeting-date">
+            {% if due %}<time datetime="{{ due.isoformat() }}"{% if period == 'today' %} aria-current="date"{% endif %}>{{ due.strftime('%b %d, %Y') }}</time>{% else %}Unscheduled{% endif %}
+            {% if period == 'today' %}<span class="meeting-today-label">Today</span>{% endif %}
+          </td>
+          <th scope="row"><span class="meeting-title" title="{{ task.title }}">{{ task.title }}</span></th>
+          {% set description = descriptions[task.id]|replace('<br />', ' ')|replace('<br>', ' ') %}
+          <td><div class="meeting-description" title="{{ description|striptags }}">{{ description|safe }}</div></td>
+          <td>
+            <div class="meeting-people">
+              {% if task.assign_group_members %}{{ team_badge('Project', 'users', project_color) }}{% endif %}
+              {% for team in task.assigned_teams %}
+                {% set badge = team_badges[team.id] %}
+                {{ team_badge(team.name, badge.icon, badge.color, badge.image if badge.use_image else none, badge.emoji, badge.image_outline) }}
+              {% endfor %}
+              {% for person in people[task.id] %}
+                <span class="meeting-person">
+                  <span class="meeting-avatar" aria-hidden="true">{{ person.name[:1]|upper }}{% if person.avatar_url %}<img src="{{ person.avatar_url }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}</span>
+                  <span>{{ person.name }}</span>
+                </span>
+              {% endfor %}
+              {% if not (task.assign_group_members or task.assigned_teams or people[task.id]) %}<span class="meeting-unassigned">Unassigned</span>{% endif %}
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

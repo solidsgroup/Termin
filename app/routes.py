@@ -1,18 +1,20 @@
 from collections import deque
 from copy import deepcopy
 from datetime import date, datetime, timedelta
+from hashlib import sha256
 from html import escape
 import json
 from pathlib import Path
 import re
+import secrets
 from time import perf_counter
 from urllib.parse import urlparse
 from sqlalchemy import or_
 
-from flask import Blueprint, current_app, request, send_from_directory, url_for
+from flask import Blueprint, Response, current_app, request, send_from_directory, url_for
 
 from markdown import markdown as render_markdown
-from app.chat_figures import figure_response, read_comment
+from app.chat_figures import encode_figure, figure_response, read_comment
 from app.volunteers import task_assignee_mode, volunteer_payload, lock_volunteer_task, confirm_volunteer, merge_assignment_response
 from app.auth import login_required
 from app.canvas_sync import (
@@ -48,6 +50,7 @@ from app.google_oauth import (
 from app.collaborators import get_or_create_collaborator_profile
 from app.dashboard_state import build_dashboard_bootstrap, build_dashboard_changes
 from app.emailer import MailDeliveryError, send_email, send_magic_link_digest_email, send_magic_link_email
+from app.team_appearance import team_appearance, valid_team_icon
 from app.extensions import db
 from app.discussion_activity import (
     group_discussion_user_ids,
@@ -63,7 +66,7 @@ from app.discussion_history import (
 )
 from app.github_sync import github_identity_for_user, schedule_github_sync_for_user, should_sync_github_issues
 from app.group_templates import serialize_group_template
-from app.group_assignments import group_assignment_candidate_users, serialize_group_assignment_members, sync_group_task_assignments
+from app.group_assignments import available_project_teams, move_task_assignments, serialize_assigned_teams, serialize_group_assignment_members, sync_group_task_assignments
 from app.identity import find_user_by_email, normalize_email, search_users_by_identity, users_matching_identity
 from app.info_utils import _normalize_poll_meta, load_info_payload, normalize_info_payload, save_uploaded_file, sanitize_info_html
 from app.favicon_cache import cache_favicons_for_links
@@ -133,6 +136,7 @@ from app.themes import DEFAULT_THEME_NAME, color_slot_from_palette, division_eff
 import secrets
 
 from app.models import (
+    task_assigned_teams,
     Division,
     Task,
     Project,
@@ -854,7 +858,7 @@ def _queue_project_removed_notification(member_user, actor_user, project) -> boo
 def _queue_group_assignment_notifications(task: Task, assignments: list[Assignment], actor_user) -> None:
     if not task or not assignments:
         return
-    total_assignees = len(group_assignment_candidate_users(task))
+    total_assignees = Assignment.query.filter_by(task_id=task.id).count()
     recipient_ids: set[int] = set()
     project_label = task.project.name if getattr(task, "project", None) and task.project.name else (task.title or "Task")
     for assignment in assignments:
@@ -1138,7 +1142,8 @@ def _set_task_assignee_mode(task: Task, value) -> tuple[bool, str | None]:
         return False, "remove existing assignees before selecting no assignee"
     if mode != _task_assignee_mode(task) and task.id:
         Assignment.query.filter_by(task_id=task.id).update({"volunteered_at": None})
-    if mode in {"volunteer", "confirm"}:
+    if mode in {"volunteer", "confirm"} and task.assign_group_members:
+        Assignment.query.filter_by(task_id=task.id).update({"is_direct": True})
         task.assign_group_members = False
     info = load_info_payload(task.info, task.link)
     meta = dict(info.get("meta") or {})
@@ -2286,6 +2291,7 @@ def _serialize_assignment_row(assignment: Assignment, *, account_user=_UNSET) ->
     return {
         "id": assignment.id,
         "task_id": assignment.task_id,
+        "is_direct": assignment.is_direct,
         "user_id": assignment.user_id,
         "email": assignment.email,
         "status": assignment.status,
@@ -2659,6 +2665,7 @@ def _serialize_task_row(
         "status_mode": _task_status_mode(task),
         "status_percentage": _task_status_percentage(task),
         "per_user_status_enabled": _task_status_mode(task) == "multi",
+        "assigned_teams": serialize_assigned_teams(task),
         "assign_group_members": bool(task.assign_group_members),
         "group_assignment_members": serialize_group_assignment_members(task) if task.assign_group_members else [],
         "follow_project_members": _task_follow_project_members(task),
@@ -2858,6 +2865,7 @@ def _collapse_duplicate_task_assignments(
         return None
     primary = matches[0]
     for duplicate in matches[1:]:
+        primary.is_direct |= duplicate.is_direct
         merge_assignment_response(primary, duplicate)
         db.session.delete(duplicate)
     return primary
@@ -2906,6 +2914,17 @@ def create_task():
 
     if not _can_manage_task_bucket(user, project.id, group.id if group else None):
         return {"error": "unauthorized"}, 403
+
+    assign_project = bool(payload.get("assign_group_members"))
+    team_id = payload.get("assign_team_id")
+    assigned_team = None
+    if assign_project or team_id is not None:
+        if assignee_email or assignee_mode == "none" or (assign_project and team_id is not None):
+            return {"error": "Choose one assignment source when creating a task."}, 400
+        if team_id is not None:
+            assigned_team = available_project_teams(project.id).filter(Project.id == team_id).first()
+            if not assigned_team:
+                return {"error": "Share the project with this team before assigning it."}, 400
 
     task = Task(
         project_id=project.id,
@@ -2958,6 +2977,12 @@ def create_task():
     if not ok:
         return {"error": error}, 409
     db.session.add(task)
+    if assign_project or assigned_team:
+        task.assign_group_members = assign_project
+        if assigned_team:
+            task.assigned_teams.append(assigned_team)
+        db.session.flush()
+        sync_group_task_assignments(task)
     db.session.commit()
     assignment_payload = None
     if assignee_email:
@@ -3002,6 +3027,7 @@ def create_task():
         db.session.commit()
         assignment_payload = {
             "id": assignment.id,
+            "is_direct": assignment.is_direct,
             "user_id": assignment.user_id,
             "email": assignment.email,
             "status": assignment.status,
@@ -3037,7 +3063,7 @@ def update_task(task_id: int):
     payload = request.get_json(silent=True) or {}
     user = current_user()
 
-    if {"volunteers_required", "assignee_mode"}.intersection(payload):
+    if {"volunteers_required", "assignee_mode", "assign_group_members"}.intersection(payload):
         task = lock_volunteer_task(task_id)
     else:
         task = Task.query.filter_by(id=task_id).with_for_update().first()
@@ -3144,7 +3170,7 @@ def update_task(task_id: int):
         task.assign_group_members = next_group_mode
         if next_group_mode:
             _set_task_assignee_mode(task, "default")
-            sync_group_task_assignments(task)
+        sync_group_task_assignments(task)
     if user_status is not None:
         target_user_id = user.id
         if status_user_id is not None:
@@ -3214,7 +3240,7 @@ def update_task(task_id: int):
         if error:
             return {"error": error}, 400
     if assignee_mode is not None:
-        if bool(task.assign_group_members) and str(assignee_mode or "").strip().lower() == "none":
+        if (task.assign_group_members or task.assigned_teams) and str(assignee_mode or "").strip().lower() == "none":
             return {"error": "group-assigned tasks cannot use no-assignee mode"}, 400
         ok, error = _set_task_assignee_mode(task, assignee_mode)
         if not ok:
@@ -3427,6 +3453,7 @@ def get_task(task_id: int):
         "status_meta": status_meta,
         "user_status": status_meta.get("my_status"),
         "per_user_status_enabled": _task_status_mode(task) == "multi",
+        "assigned_teams": serialize_assigned_teams(task),
         "assign_group_members": bool(task.assign_group_members),
         "group_assignment_members": serialize_group_assignment_members(task) if task.assign_group_members else [],
         "follow_project_members": _task_follow_project_members(task),
@@ -3463,6 +3490,8 @@ def get_project(project_id: int):
         return {"error": "unauthorized"}, 403
     return {
         "id": project.id,
+        "is_team": bool(project.is_team),
+        "appearance": team_appearance(project) if project.is_team else None,
         "name": project.name,
         "links": _info_payload_for(project).get("links", []),
         "description": project.description,
@@ -3628,6 +3657,10 @@ def get_group(group_id: int):
     return {
         "id": group.id,
         "project_id": group.project_id,
+        "view_access": group.view_access,
+        "view_layout": group.view_layout,
+        "view_show_title": group.view_show_title,
+        "view_url": _group_view_url(group),
         "name": group.name,
         "links": _info_payload_for(group).get("links", []),
         "description": group.description,
@@ -4342,7 +4375,7 @@ def move_task(task_id: int):
                 insert_at = idx
                 break
 
-    task.project_id = target_project.id
+    move_task_assignments(task, target_project.id)
     task.group_id = target_group_id
     siblings.insert(insert_at, task)
 
@@ -4423,6 +4456,14 @@ def move_task(task_id: int):
     }, 200
 
 
+def _group_view_url(group: Group) -> str | None:
+    if group.view_access == "public" and group.public_view_token:
+        return url_for("ui.public_group_view", token=group.public_view_token)
+    if group.view_access == "private":
+        return url_for("ui.group_view", group_id=group.id)
+    return None
+
+
 @api_bp.patch("/groups/<int:group_id>")
 @login_required
 def update_group(group_id: int):
@@ -4433,10 +4474,19 @@ def update_group(group_id: int):
     links = payload.get("links")
     description = payload.get("description")
     description_format = payload.get("description_format")
-    if name is None and links is None and link is None and description is None and description_format is None:
+    if "view_access" in payload and payload["view_access"] not in ("off", "private", "public"):
+        return {"error": "Invalid group view access."}, 400
+    if "view_layout" in payload and payload["view_layout"] not in ("default", "meeting_schedule"):
+        return {"error": "Invalid group view layout."}, 400
+    if "view_show_title" in payload and not isinstance(payload["view_show_title"], bool):
+        return {"error": "Show title must be true or false."}, 400
+    if not {"view_access", "view_layout", "view_show_title"}.intersection(payload) and name is None and links is None and link is None and description is None and description_format is None:
         return {"error": "name or links is required"}, 400
 
-    group = Group.query.get(group_id)
+    group_query = Group.query.filter_by(id=group_id)
+    if "view_access" in payload:
+        group_query = group_query.with_for_update()
+    group = group_query.first()
     if not group:
         return {"error": "group not found"}, 404
 
@@ -4444,6 +4494,19 @@ def update_group(group_id: int):
         return {"error": "unauthorized"}, 403
 
     old_name = group.name
+    old_view_access = group.view_access
+    old_view_layout = group.view_layout
+    old_show_title = group.view_show_title
+    if "view_show_title" in payload:
+        group.view_show_title = payload["view_show_title"]
+    if "view_layout" in payload:
+        group.view_layout = payload["view_layout"]
+    if "view_access" in payload:
+        group.view_access = payload["view_access"]
+        if group.view_access == "public":
+            group.public_view_token = group.public_view_token or secrets.token_urlsafe(32)
+        else:
+            group.public_view_token = None
     old_links = list(_info_payload_for(group).get("links", []))
     old_description = group.description
     old_description_format = group.description_format or DEFAULT_GROUP_DESCRIPTION_FORMAT
@@ -4474,6 +4537,12 @@ def update_group(group_id: int):
         old_description_format=old_description_format,
         new_description_format=group.description_format or DEFAULT_GROUP_DESCRIPTION_FORMAT,
     )
+    if old_view_access != group.view_access:
+        changed_fields.append("View access")
+    if old_view_layout != group.view_layout:
+        changed_fields.append("View layout")
+    if old_show_title != group.view_show_title:
+        changed_fields.append("View title visibility")
     log_group_history(group, actor=user, action="updated", changed_fields=changed_fields)
     if links is not None:
         try:
@@ -4485,6 +4554,10 @@ def update_group(group_id: int):
     return {
         "id": group.id,
         "name": group.name,
+        "view_access": group.view_access,
+        "view_layout": group.view_layout,
+        "view_show_title": group.view_show_title,
+        "view_url": _group_view_url(group),
         "links": _info_payload_for(group).get("links", []),
         "description": group.description,
         "description_format": group.description_format or DEFAULT_GROUP_DESCRIPTION_FORMAT,
@@ -4913,6 +4986,9 @@ def delete_project(project_id: int):
     if project.owner_id:
         recipient_user_ids.append(project.owner_id)
     recipient_user_ids = sorted({user_id for user_id in recipient_user_ids if user_id})
+    affected = Task.query.filter(Task.project_id != project_id, Task.assigned_teams.any(id=project_id)).all() if project.is_team else []
+    for task in affected:
+        task.assigned_teams.remove(project)
     group_ids = [g.id for g in Group.query.filter_by(project_id=project.id).all()]
     task_ids = [t.id for t in Task.query.filter_by(project_id=project.id).all()]
     if group_ids:
@@ -4928,6 +5004,7 @@ def delete_project(project_id: int):
         ).delete(synchronize_session=False)
     Assignment.query.filter(Assignment.task_id.in_(task_ids)).delete(synchronize_session=False)
     Invite.query.filter(Invite.task_id.in_(task_ids)).delete(synchronize_session=False)
+    db.session.execute(task_assigned_teams.delete().where(task_assigned_teams.c.task_id.in_(task_ids)))
     Task.query.filter(Task.project_id == project.id).delete(synchronize_session=False)
     GroupMember.query.filter(GroupMember.group_id.in_(group_ids)).delete(synchronize_session=False)
     ProjectMember.query.filter(ProjectMember.project_id == project.id).delete(synchronize_session=False)
@@ -4936,8 +5013,13 @@ def delete_project(project_id: int):
     ).delete(synchronize_session=False)
     ProjectSidebarPreference.query.filter_by(project_id=project.id).delete(synchronize_session=False)
     Group.query.filter(Group.project_id == project.id).delete(synchronize_session=False)
+    for task in affected:
+        sync_group_task_assignments(task)
+        task.updated_at = datetime.utcnow()
     db.session.delete(project)
     db.session.commit()
+    for task in affected:
+        emit_task_updated(task, actor_user_id=user.id)
     emit_project_deleted(project.id, actor_user_id=user.id, task_ids=task_ids, recipient_user_ids=recipient_user_ids)
     return {"status": "deleted"}, 200
 
@@ -5090,6 +5172,7 @@ def delete_group(group_id: int):
         ).delete(synchronize_session=False)
     Assignment.query.filter(Assignment.task_id.in_(task_ids)).delete(synchronize_session=False)
     Invite.query.filter(Invite.task_id.in_(task_ids)).delete(synchronize_session=False)
+    db.session.execute(task_assigned_teams.delete().where(task_assigned_teams.c.task_id.in_(task_ids)))
     Task.query.filter(Task.group_id == group.id).delete(synchronize_session=False)
     GroupMember.query.filter(GroupMember.group_id == group.id).delete(synchronize_session=False)
     log_group_history(group, actor=user, action="deleted", title=group.name)
@@ -5291,7 +5374,7 @@ def promote_group_to_project(group_id: int):
     old_group_id = group.id
     source_project_id = source_project.id
     for index, task in enumerate(moved_tasks):
-        task.project_id = new_project.id
+        move_task_assignments(task, new_project.id)
         task.group_id = None
         task.position = index
 
@@ -5670,6 +5753,58 @@ def create_team():
     }, 201
 
 
+@api_bp.put("/teams/<int:team_id>/appearance")
+@login_required
+def set_team_appearance(team_id):
+    user = current_user()
+    team = Project.query.filter_by(id=team_id, is_team=True).first_or_404()
+    if not _can_manage_project(user, team_id):
+        return {"error": "Team access required"}, 403
+    if request.content_length is None or request.content_length > 5 * 1024 * 1024 + 65536:
+        return {"error": "Choose an image under 5 MB."}, 413
+    color = request.form.get("color")
+    icon = request.form.get("icon")
+    mode = request.form.get("mode")
+    if not re.fullmatch(r"#[0-9a-f]{6}", color or "") or not valid_team_icon(icon) or mode not in ("icon", "image"):
+        return {"error": "Choose a team color and avatar."}, 400
+    outline = request.form.get("image_outline")
+    if outline is not None:
+        if outline not in ("0", "1"):
+            return {"error": "Invalid image outline setting."}, 400
+        team.team_image_outline = outline == "1"
+    upload = request.files.get("image")
+    if upload:
+        try:
+            data = encode_figure(upload, max_side=192)
+        except ValueError as error:
+            return {"error": str(error)}, 400
+        team.team_image = data
+        team.team_image_key = sha256(data).hexdigest()
+    if mode == "image" and not team.team_image_key:
+        return {"error": "Choose an image first."}, 400
+    team.team_color, team.team_icon, team.team_use_image = color, icon, mode == "image"
+    team.updated_at = datetime.utcnow()
+    db.session.commit()
+    emit_project_updated(team, actor_user_id=user.id)
+    for share in ProjectTeamShare.query.filter_by(team_project_id=team_id):
+        emit_project_members_updated(share.project_id, actor_user_id=user.id)
+    return team_appearance(team)
+
+
+@api_bp.get("/teams/<int:team_id>/avatar/<key>")
+@login_required
+def get_team_avatar(team_id, key):
+    team = Project.query.filter_by(id=team_id, is_team=True, team_image_key=key).first_or_404()
+    visible = accessible_project_ids_for_user(current_user().id)
+    if team.id not in visible and not ProjectTeamShare.query.filter(
+        ProjectTeamShare.team_project_id == team.id, ProjectTeamShare.project_id.in_(visible)
+    ).first():
+        return {"error": "Team unavailable"}, 404
+    return Response(team.team_image, mimetype="image/webp", headers={
+        "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff",
+    })
+
+
 @api_bp.get("/teams")
 @login_required
 def list_teams():
@@ -5753,6 +5888,7 @@ def _serialize_team_share(team: Project) -> dict:
     members.sort(key=lambda item: ((display_name_for_user(item) or item.email or "").lower(), item.id))
     return {
         "id": team.id,
+        "appearance": team_appearance(team),
         "name": team.name,
         "display_name": team.name,
         "member_count": len(member_ids),
@@ -5833,8 +5969,15 @@ def remove_project_team_share(project_id: int, team_project_id: int):
     if not project:
         return {"error": "project not found"}, 404
     team_user_ids = sorted(team_member_user_ids(team_project_id))
+    affected = Task.query.filter(Task.project_id == project_id, Task.assigned_teams.any(id=team_project_id)).all()
     ProjectTeamShare.query.filter_by(project_id=project_id, team_project_id=team_project_id).delete()
+    for task in affected:
+        task.assigned_teams.remove(team)
+        sync_group_task_assignments(task)
+        task.updated_at = datetime.utcnow()
     db.session.commit()
+    for task in affected:
+        emit_task_updated(task, actor_user_id=user.id)
     removed_user_ids = []
     for recipient_user_id in team_user_ids:
         recipient_user = User.query.get(recipient_user_id)
@@ -5903,7 +6046,6 @@ def add_project_member(project_id: int):
                 emit_project_created(shared_project, actor_user_id=user.id, recipient_user_id=user_id)
                 _queue_project_shared_notification(member_user, user, shared_project)
                 emit_project_members_updated(shared_project.id, actor_user_id=user.id)
-                _sync_project_group_mode_tasks(shared_project.id, actor_user_id=user.id)
                 _sync_project_follow_mode_tasks(shared_project.id, actor_user_id=user.id)
     _queue_project_shared_notification(member_user, user, project)
     emit_project_members_updated(project_id, actor_user_id=user.id)
@@ -5970,6 +6112,9 @@ def list_project_members(project_id: int):
         member["can_promote"] = False
         member["can_demote"] = False
     members.sort(key=lambda item: (0 if item.get("owner") else 1, (item.get("display_name") or item.get("email") or "").lower()))
+    if request.args.get("assignment_teams") == "1":
+        teams = available_project_teams(project.id).order_by(Project.name).all()
+        return {"members": members, "teams": [{"id": team.id, "name": team.name, "appearance": team_appearance(team)} for team in teams]}
     return {"members": members}, 200
 
 
@@ -6014,7 +6159,6 @@ def remove_project_member(project_id: int, user_id: int):
             if recipient_user and not _can_access_project(recipient_user, shared_project.id):
                 emit_project_deleted(shared_project.id, actor_user_id=user.id, recipient_user_ids=[user_id], include_project_room=False)
             emit_project_members_updated(shared_project.id, actor_user_id=user.id)
-            _sync_project_group_mode_tasks(shared_project.id, actor_user_id=user.id)
             _sync_project_follow_mode_tasks(shared_project.id, actor_user_id=user.id)
     if member_user and project:
         _queue_project_removed_notification(member_user, user, project)
@@ -6181,7 +6325,7 @@ def move_group(group_id: int):
             sibling.position = idx
         group.project_id = target_project_id
         for task in old_task_rows:
-            task.project_id = target_project_id
+            move_task_assignments(task, target_project_id)
 
     siblings.insert(insert_at, group)
     for idx, sibling in enumerate(siblings, start=1):
@@ -6331,6 +6475,8 @@ def create_assignment():
         email=email,
     )
     if existing_assignment:
+        already_direct = existing_assignment.is_direct
+        existing_assignment.is_direct = True
         if _task_assignee_mode(task) not in {"volunteer", "confirm"}:
             _set_task_assignee_mode(task, "default")
         existing_assignment = _collapse_duplicate_task_assignments(
@@ -6338,7 +6484,7 @@ def create_assignment():
             account_user_id=account_user.id if account_user else None,
             email=email,
         ) or existing_assignment
-        if _task_assignee_mode(task) not in {"volunteer", "confirm"}:
+        if already_direct and _task_assignee_mode(task) not in {"volunteer", "confirm"}:
             _reset_existing_assignment(existing_assignment)
         task.updated_at = datetime.utcnow()
         db.session.commit()
@@ -6354,11 +6500,12 @@ def create_assignment():
         history_scoped_body = actor_name + " assigned task " + _quoted_history_value(task.title, "Task") + " to " + assignee_label + "."
         log_task_history(task, actor=user, action="updated", changed_fields=["assignees"], task_body=history_task_body, scoped_body=history_scoped_body)
         db.session.commit()
-        _queue_assignment_added_notifications(
-            task,
-            actor_user=user,
-            fallback_assignee_label=display_name_for_user(account_user) if account_user else (existing_assignment.email or email),
-        )
+        if already_direct:
+            _queue_assignment_added_notifications(
+                task,
+                actor_user=user,
+                fallback_assignee_label=display_name_for_user(account_user) if account_user else (existing_assignment.email or email),
+            )
         emit_assignment_updated(task, existing_assignment, actor_user_id=user.id)
         emit_task_updated(task, actor_user_id=user.id)
         return {
@@ -6410,6 +6557,7 @@ def create_assignment():
     emit_task_updated(task, actor_user_id=user.id)
     return {
         "id": assignment.id,
+        "is_direct": assignment.is_direct,
         "user_id": assignment.user_id,
         "email": assignment.email,
         "status": assignment.status,
@@ -6417,6 +6565,44 @@ def create_assignment():
         "display_email": account_user.email if account_user else assignment.email,
         "avatar_url": account_user.avatar_url if account_user else None,
     }, 201
+
+
+@api_bp.route("/tasks/<int:task_id>/assigned_teams/<int:team_id>", methods=["PUT", "DELETE"])
+@login_required
+def change_assigned_team(task_id, team_id):
+    user = current_user()
+    task = lock_volunteer_task(task_id)
+    if not task or not _can_access_task(user, task):
+        return {"error": "Task unavailable"}, 404
+    if _task_is_locked(task):
+        return _locked_task_response()
+    team = Project.query.filter_by(id=team_id, is_team=True).first()
+    if not team:
+        return {"error": "Team unavailable"}, 404
+    adding = request.method == "PUT"
+    if adding and team not in task.assigned_teams:
+        shared = ProjectTeamShare.query.filter_by(project_id=task.project_id, team_project_id=team.id).first()
+        if not shared and team.id != task.project_id:
+            if not _can_access_project(user, team.id) or not _can_manage_project(user, task.project_id):
+                return {"error": "A project manager must share this project with the team first."}, 403
+            return {"share_required": True, "project_id": task.project_id, "project_name": db.session.get(Project, task.project_id).name}, 200
+        task.assigned_teams.append(team)
+        if _task_assignee_mode(task) == "none":
+            _set_task_assignee_mode(task, "default")
+    elif not adding and team in task.assigned_teams:
+        task.assigned_teams.remove(team)
+    else:
+        return _serialize_task_row(task, viewer_user_id=user.id)
+    changes = sync_group_task_assignments(task)
+    task.updated_at = datetime.utcnow()
+    action = "assigned" if adding else "removed"
+    log_task_history(task, actor=user, action="updated", changed_fields=["assignees"],
+                     task_body=f"{display_name_for_user(user)} {action} team {team.name}.",
+                     scoped_body=f"{display_name_for_user(user)} {action} team {team.name} on {task.title}.")
+    db.session.commit()
+    _queue_group_assignment_notifications(task, changes["created"], user)
+    emit_task_updated(task, actor_user_id=user.id)
+    return _serialize_task_row(task, viewer_user_id=user.id)
 
 
 @api_bp.post("/tasks/<int:task_id>/assign_all")
@@ -6433,7 +6619,7 @@ def assign_all_task_members(task_id: int):
     task.assign_group_members = _task_assignee_mode(task) not in {"volunteer", "confirm"}
     if task.assign_group_members:
         _set_task_assignee_mode(task, "default")
-    changes = sync_group_task_assignments(task)
+    changes = sync_group_task_assignments(task, invite_project=not task.assign_group_members)
     task.updated_at = datetime.utcnow()
     db.session.commit()
     actor_name = display_name_for_user(user) or user.email or "Someone"
@@ -6453,6 +6639,7 @@ def assign_all_task_members(task_id: int):
     _queue_group_assignment_notifications(task, changes["created"], user)
     emit_task_updated(task, actor_user_id=user.id)
     return {
+        "assigned_teams": serialize_assigned_teams(task),
         "assign_group_members": bool(task.assign_group_members),
         "assignee_mode": _task_assignee_mode(task),
         **volunteer_payload(task),
@@ -6774,7 +6961,7 @@ def _sync_group_mode_tasks(group_id: int, *, actor_user_id: int | None = None) -
 
 
 def _sync_assign_group_member_tasks(tasks: list[Task], *, actor_user_id: int | None = None) -> None:
-    tasks = [task for task in (tasks or []) if task and task.id and task.assign_group_members]
+    tasks = [task for task in (tasks or []) if task and task.id and (task.assign_group_members or task.assigned_teams)]
     if not tasks:
         return
     emitted = []
@@ -6810,7 +6997,9 @@ def _sync_assign_group_member_tasks(tasks: list[Task], *, actor_user_id: int | N
 
 
 def _sync_project_group_mode_tasks(project_id: int, *, actor_user_id: int | None = None) -> None:
-    tasks = Task.query.filter_by(project_id=project_id, assign_group_members=True).all()
+    shared_projects = db.select(ProjectTeamShare.project_id).where(ProjectTeamShare.team_project_id == project_id)
+    tasks = Task.query.filter(or_(Task.project_id == project_id, Task.project_id.in_(shared_projects)),
+                              or_(Task.assign_group_members, Task.assigned_teams.any())).all()
     if not tasks:
         return
     _sync_assign_group_member_tasks(tasks, actor_user_id=actor_user_id)
@@ -7029,6 +7218,19 @@ def delete_assignment(assignment_id: int):
         return {"error": "unauthorized"}, 403
     if _task_is_locked(task):
         return _locked_task_response()
+
+    inherited = assignment.user_id and (
+        (task.assign_group_members and assignment.user_id in project_access_user_ids(task.project_id))
+        or any(assignment.user_id in team_member_user_ids(team.id) for team in task.assigned_teams)
+    )
+    if inherited:
+        if not assignment.is_direct:
+            return {"error": "Remove the group assignment to unassign this person."}, 409
+        assignment.is_direct = False
+        task.updated_at = datetime.utcnow()
+        db.session.commit()
+        emit_task_updated(task, actor_user_id=user.id)
+        return {"status": "removed_direct"}, 200
 
     Invite.query.filter_by(assignment_id=assignment.id).delete()
     removed_assignment = _serialize_assignment_row(assignment)

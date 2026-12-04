@@ -22,7 +22,7 @@ def read_comment(figure_model):
     return request.form.get("body", "").strip() or ("Figure" if len(files) == 1 else "Figures"), figures
 
 
-def encode_figure(file):
+def encode_figure(file, *, max_side=1600):
     data = file.read(MAX_UPLOAD + 1)
     if len(data) > MAX_UPLOAD:
         raise ValueError("Choose an image under 5 MB.")
@@ -30,7 +30,7 @@ def encode_figure(file):
         with Image.open(BytesIO(data), formats=("JPEG", "PNG", "WEBP")) as image:
             if image.width * image.height > 16_000_000:
                 raise ValueError("Choose an image under 16 megapixels.")
-            image.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+            image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
             image = ImageOps.exif_transpose(image).convert("RGBA")
             image.info.clear()
             result = BytesIO()

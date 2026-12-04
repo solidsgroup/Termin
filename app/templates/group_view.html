@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{{ group.name }} · Termin</title>
+  <link rel="stylesheet" href="{{ asset_url('group-view.css') }}">
+  {% if group.view_layout == 'meeting_schedule' %}
+    <meta http-equiv="refresh" content="{{ refresh_seconds }}">
+    <link rel="stylesheet" href="{{ asset_url('vendor/fontawesome/css/all.min.css') }}">
+  {% endif %}
+</head>
+<body>
+  <main{% if group.view_layout == 'meeting_schedule' %} class="meeting-view"{% endif %}>
+    {% if group.view_show_title %}<h1>{{ group.name }}</h1>{% endif %}
+    {% if tasks and group.view_layout == 'meeting_schedule' %}
+      {% include "meeting_schedule.html" %}
+    {% elif tasks %}
+      <ul class="task-list">
+        {% for task in tasks %}
+          {% set status = statuses[task.id] %}
+          {% set state = status.aggregate_state %}
+          <li>
+            <strong>{{ task.title }}</strong>
+            {% if task.due_at %}<time datetime="{{ task.due_at.date().isoformat() }}">Due {{ task.due_at.strftime('%b %d, %Y') }}</time>{% endif %}
+            <span class="status {{ state }}">{% if state == 'prereq' %}Blocked{% elif status.mode == 'percent' %}{{ status.percentage_complete }}%{% else %}{{ state|capitalize }}{% endif %}</span>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p>No tasks in this group.</p>
+    {% endif %}
+  </main>
+</body>
+</html>

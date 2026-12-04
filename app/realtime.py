@@ -11,9 +11,10 @@ from flask import current_app, request
 from flask_socketio import emit, join_room, leave_room
 
 from app.volunteers import task_assignee_mode, volunteer_payload
+from app.team_appearance import team_appearance
 from app.extensions import db, socketio
 
-from app.group_assignments import serialize_group_assignment_members
+from app.group_assignments import serialize_assigned_teams, serialize_group_assignment_members
 from app.info_utils import load_info_payload, sanitize_info_html
 from app.discussion_activity import build_discussion_activity_items
 from app.debug_tools import debug_print
@@ -625,6 +626,7 @@ def _serialize_project_payload(project: Project) -> dict:
         "division_id": project.division_id,
         "is_direct": bool(getattr(project, "is_direct", False)),
         "is_team": bool(getattr(project, "is_team", False)),
+        "appearance": team_appearance(project) if project.is_team else None,
         "description": project.description,
         "description_format": project.description_format or "markdown",
         "start_date": project.start_date.isoformat() if getattr(project, "start_date", None) else None,
@@ -681,6 +683,9 @@ def _serialize_group_payload(group: Group) -> dict:
     return {
         "id": group.id,
         "project_id": group.project_id,
+        "view_access": group.view_access,
+        "view_layout": group.view_layout,
+        "view_show_title": group.view_show_title,
         "name": group.name,
         "color": group.color,
         "position": group.position,
@@ -762,6 +767,7 @@ def _task_summary(task: Task | None) -> dict | None:
         "status_mode": status_mode,
         "status_percentage": status_percentage,
         "per_user_status_enabled": status_mode == "multi",
+        "assigned_teams": serialize_assigned_teams(task),
         "assign_group_members": bool(task.assign_group_members),
         "group_assignment_members": serialize_group_assignment_members(task) if task.assign_group_members else [],
         "follow_project_members": follow_project_members,
@@ -930,6 +936,7 @@ def _serialize_task_data(
         "status_mode": normalize_task_status_mode(getattr(task, "status_mode", None), default="single"),
         "status_percentage": task_status_percentage(task),
         "per_user_status_enabled": normalize_task_status_mode(getattr(task, "status_mode", None), default="single") == "multi",
+        "assigned_teams": serialize_assigned_teams(task),
         "assign_group_members": bool(task.assign_group_members),
         "group_assignment_members": serialize_group_assignment_members(task) if task.assign_group_members else [],
         "follow_project_members": follow_project_members,
@@ -939,6 +946,7 @@ def _serialize_task_data(
                 "id": row.id,
                 "task_id": row.task_id,
                 "user_id": row.user_id,
+                "is_direct": row.is_direct,
                 "email": row.email,
                 "status": row.status,
                 "display_name": (assignment_users.get(row.user_id).display_name if row.user_id and assignment_users.get(row.user_id) else None),
@@ -1390,6 +1398,7 @@ def _serialize_assignment_payload(assignment: Assignment) -> dict:
     return {
         "id": assignment.id,
         "task_id": assignment.task_id,
+        "is_direct": assignment.is_direct,
         "user_id": assignment.user_id,
         "email": assignment.email,
         "status": assignment.status,

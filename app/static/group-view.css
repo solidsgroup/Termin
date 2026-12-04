@@ -1,0 +1,73 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  color: #203040;
+  background: #fff;
+}
+body { margin: 0; }
+main { max-width: 62rem; margin: auto; padding: clamp(12px, 3vw, 36px); }
+h1 { margin: 0 0 0.65em; font-size: clamp(1.35rem, 3vw, 2.25rem); overflow-wrap: anywhere; }
+.task-list { padding: 0; margin: 0; list-style: none; }
+.task-list > li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.4em 1em;
+  padding: 0.75em 0;
+  border-top: 1px solid #dbe2e8;
+}
+.task-list strong { flex: 1 1 12em; overflow-wrap: anywhere; font-weight: 550; }
+time, .status { font-size: 0.85em; }
+time, p { color: #4f5d69; }
+.status { padding: 0.15em 0.55em; border-radius: 4px; background: #edf1f5; }
+.complete { color: #205638; background: #e4f3e8; }
+.critical, .prereq { color: #784128; background: #faecdf; }
+
+.meeting-scroll { overflow-x: auto; }
+.meeting-view { max-width: 90rem; }
+.meeting-schedule { width: 100%; border-collapse: collapse; text-align: left; white-space: nowrap; line-height: 1.4; }
+.meeting-schedule th, .meeting-schedule td { padding: .45rem .6rem; vertical-align: middle; }
+.meeting-schedule thead { color: #4f5d69; font-size: .85rem; background: #f3f6f8; }
+.meeting-schedule tbody tr { border-bottom: 1px solid #dbe2e8; }
+.meeting-schedule tbody th { font-weight: 600; }
+.meeting-title, .meeting-description { display: block; overflow: hidden; text-overflow: ellipsis; }
+.meeting-title { max-width: clamp(10rem, 22vw, 36ch); }
+.meeting-description { max-width: clamp(10rem, 34vw, 56ch); }
+.meeting-description :is(p, pre, ul, ol, li, blockquote, h1, h2, h3, h4, h5, h6) {
+  display: inline; margin: 0; padding: 0; white-space: nowrap; font-size: inherit;
+}
+.meeting-description :is(p, pre, li, blockquote, h1, h2, h3, h4, h5, h6)::after { content: " "; }
+.meeting-description p, .meeting-date time { color: inherit; }
+.meeting-date, .meeting-unassigned { color: #4f5d69; }
+.meeting-past { color: #65717b; background: #f7f8f9; }
+.meeting-past .meeting-date { color: inherit; }
+.meeting-future .meeting-date { color: #235984; font-weight: 600; }
+.meeting-today { color: #423413; background: #fff3c9; }
+.meeting-today .meeting-date { color: inherit; box-shadow: inset 3px 0 #ad7410; font-weight: 700; }
+.meeting-today-label { font-size: .75em; margin-left: .35em; }
+.meeting-people, .meeting-person, .meeting-team { display: flex; align-items: center; gap: .4rem; }
+.meeting-people { gap: .75rem; font-size: .9rem; }
+.meeting-avatar {
+  position: relative; display: grid; place-items: center; flex: none; width: 1.5rem; height: 1.5rem;
+  overflow: hidden; border-radius: 50%; background: #e1e9f0; color: #314d64; font-size: .8rem; font-weight: 600;
+}
+.meeting-avatar img, .meeting-team-avatar svg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.meeting-team-avatar { border-radius: 4px; background: transparent; }
+.meeting-team-avatar > :not(svg) { position: relative; }
+.meeting-team-avatar.is-borderless img { width: 100%; height: 100%; }
+.meeting-team-avatar img { width: calc(100% - 2px); height: calc(100% - 2px); border-radius: 3px; }
+
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark; color: #e0e8ef; background: #17212b; }
+  .task-list > li, .meeting-schedule tbody tr { border-color: #394652; }
+  time, p, .meeting-date, .meeting-unassigned { color: #b3c1cb; }
+  .status, .meeting-schedule thead { color: #cbd7e1; background: #293744; }
+  .complete { color: #adecbb; background: #234735; }
+  .critical, .prereq { color: #ffd6b1; background: #503b30; }
+  .meeting-past { color: #a2b1bd; background: #1c262f; }
+  .meeting-future .meeting-date { color: #98cfff; }
+  .meeting-today { color: #ffedb0; background: #483c20; }
+  .meeting-today .meeting-date { box-shadow: inset 3px 0 #e8b654; }
+  .meeting-avatar { background: #354756; color: #deebf6; }
+  .meeting-team-avatar { background: transparent; }
+}

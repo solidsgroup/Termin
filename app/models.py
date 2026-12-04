@@ -112,6 +112,12 @@ class ExternalIdentity(db.Model):
 
 class Project(db.Model):
     __tablename__ = "projects"
+    team_color = db.Column(db.String(7))
+    team_icon = db.Column(db.String(40))
+    team_image_key = db.Column(db.String(64))
+    team_image = db.deferred(db.Column(db.LargeBinary))
+    team_use_image = db.Column(db.Boolean)
+    team_image_outline = db.Column(db.Boolean, nullable=False, server_default=db.true())
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(255), nullable=False)
     owner_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
@@ -184,6 +190,10 @@ class Group(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     project_id = db.Column(db.Integer, db.ForeignKey("projects.id"), nullable=False)
     name = db.Column(db.String(255), nullable=False)
+    view_access = db.Column(db.String(8), nullable=False, server_default="off")
+    view_layout = db.Column(db.String(24), nullable=False, server_default="default")
+    view_show_title = db.Column(db.Boolean, nullable=False, server_default=db.true())
+    public_view_token = db.Column(db.String(43), unique=True, index=True)
     position = db.Column(db.Integer, default=0, nullable=False)
     color = db.Column(db.String(32))
     info = db.Column(db.Text)
@@ -226,8 +236,16 @@ class GroupMember(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
 
 
+task_assigned_teams = db.Table(
+    "task_assigned_teams",
+    db.Column("task_id", db.Integer, db.ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True),
+    db.Column("team_id", db.Integer, db.ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True, index=True),
+)
+
+
 class Task(db.Model):
     __tablename__ = "tasks"
+    assigned_teams = db.relationship("Project", secondary=task_assigned_teams, order_by="Project.name", lazy="selectin")
     id = db.Column(db.Integer, primary_key=True)
     project_id = db.Column(db.Integer, db.ForeignKey("projects.id"), nullable=False)
     group_id = db.Column(db.Integer, db.ForeignKey("groups.id"))
@@ -345,6 +363,7 @@ class GroupComment(db.Model):
 
 class Assignment(db.Model):
     __tablename__ = "assignments"
+    is_direct = db.Column(db.Boolean, nullable=False, default=True, server_default=db.true())
     id = db.Column(db.Integer, primary_key=True)
     task_id = db.Column(db.Integer, db.ForeignKey("tasks.id"))
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"))

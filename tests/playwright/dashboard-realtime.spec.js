@@ -977,7 +977,7 @@ test.describe('dashboard and realtime flows', () => {
     const assignmentMenu = page.locator('.assign-suggest');
     await expect(assignmentMenu).toBeVisible();
     await expect(assignmentMenu.locator('button').nth(0)).toContainText('Assign me');
-    await expect(assignmentMenu.locator('button').nth(1)).toContainText('Assign group');
+    await expect(assignmentMenu.locator('button').nth(1)).toContainText('Project members');
     const noAssigneeOption = assignmentMenu.locator('.assign-suggest-no-assignee');
     await expect(noAssigneeOption).toContainText('No assignee');
     await expect(noAssigneeOption.locator('.assign-suggest-avatar')).toHaveClass(/is-no-assignee/);
@@ -4636,8 +4636,132 @@ test.describe('dashboard and realtime flows', () => {
     await expect(teamBoard).toContainText('Playwright Team');
     await expect.poll(() => teamBoard.evaluate((board) => (
       getComputedStyle(board).getPropertyValue('--project-color').trim().toLowerCase()
-    ))).toBe('#9aa6b2');
+    ))).toBe(result.data.project.appearance.color);
+    await teamBoard.locator('[data-open-entity="settings"]').first().click();
+    const editor = page.locator('#team-appearance-editor');
+    await expect(editor).toBeVisible();
+    await expect(editor.getByRole('button', {name: 'Save'})).toHaveCount(0);
+    await expect(teamBoard.locator('.is-sharing-out')).toHaveCount(0);
+    await expect(page.locator(`[data-tree-team-project="${teamId}"] .is-sharing-out`)).toHaveCount(0);
+    await editor.getByLabel('Choose team color', {exact: true}).click();
+    await editor.getByRole('button', {name: 'C1 · Orange'}).click();
+    await editor.getByRole('button', { name: 'Choose icon' }).click();
+    await page.getByRole('searchbox', {name: 'Search icons and emoji'}).fill('satellite dish');
+    await page.locator('[data-discussion-emoji="fa-satellite-dish"]').click();
+    const avatar = page.locator(`[data-tree-team-project="${teamId}"] termin-team-avatar`);
+    await expect(avatar.locator('.fa-satellite-dish')).toHaveCount(1);
+    await expect.poll(() => avatar.evaluate(el => el.style.getPropertyValue('--team-color'))).toBe('#ff7f0e');
+    await expect(page.locator(`[data-tree-team-project="${teamId}"] .avatar-stack`)).toHaveCount(0);
+    await editor.getByRole('button', { name: 'Choose icon' }).click();
+    await page.locator('[data-discussion-emoji=":robot:"]').click();
+    await expect(avatar).toHaveText('🤖');
+    await editor.getByRole('button', {name: 'Choose icon'}).click();
+    const footer = page.getByRole('menuitem', {name: 'Choose custom icon…'});
+    const before = await footer.boundingBox();
+    await page.locator('.icon-picker-options').evaluate(el => { el.scrollTop = el.scrollHeight; });
+    expect((await footer.boundingBox()).y).toBe(before.y);
+    const chooser = page.waitForEvent('filechooser');
+    await footer.click();
+    await (await chooser).setFiles({name: 'team.png', mimeType: 'image/png',
+      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAQCAIAAAD4YuoOAAAAHklEQVR4nGP8z0BbwERj80ctGLVg1IJRC0YtoAoAAHBbAR/iw2C0AAAAAElFTkSuQmCC', 'base64')});
+    await expect(avatar.locator('img')).toHaveJSProperty('naturalWidth', 32);
+    await editor.getByRole('switch', {name: 'Show outline'}).uncheck();
+    await expect(avatar).toHaveCSS('border-top-width', '0px');
+    await page.reload();
+    await expect(avatar).toHaveCSS('border-top-width', '0px');
+    await expect(avatar.locator('img')).toHaveJSProperty('naturalWidth', 32);
     await steps.step('Create a Team through the API, open its tree page, and verify the Team sidebar row and board render without client errors.', page);
+  });
+
+  test('group Links can publish, embed and revoke a read-only view', async ({ page, request, browser }) => {
+    const state = await fetchSeedState(request);
+    await login(page, state.owner.email, state.owner.password);
+    const photo = new URL('/static/brand/termin-icon-192.png', page.url()).href;
+    expect((await page.request.post('/account/avatar', {form: {avatar_url: photo}})).ok()).toBeTruthy();
+    await page.goto(`/tree/project/${state.project.id}`);
+    await waitForTreeProjectReady(page, state.project.id, state.task.id);
+    await page.locator(`[data-open-entity="links"][data-entity-type="group"][data-entity-id="${state.group.id}"]`).first().click();
+    const enable = page.getByRole('switch', {name: 'Enable Views', exact: true});
+    const publish = page.getByRole('switch', {name: 'Public', exact: true});
+    await expect(publish).toBeHidden();
+    await expect(page.locator('#group-view-settings')).toHaveText('Enable Views', {useInnerText: true});
+    await enable.check();
+    await expect(publish).toBeEnabled();
+    const url = await page.getByRole('link', {name: 'Open view'}).evaluate(el => el.href);
+    // Let the embedding document supply the scheme instead of forcing a browser-wide test preference.
+    const guest = await browser.newContext({colorScheme: null});
+    try {
+      expect((await guest.request.get(url)).status()).toBe(404);
+      await publish.check();
+      await expect(page.getByRole('button', {name: 'Copy embed code'})).toBeVisible();
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      await page.getByRole('button', {name: 'Copy magic link'}).click();
+      await expect(page.locator('#group-view-status')).toHaveText('Link copied.');
+      const magicLink = await page.evaluate(() => navigator.clipboard.readText());
+      expect(magicLink).not.toBe(url);
+      expect((await guest.request.get(url)).status()).toBe(404);
+      await page.getByRole('button', {name: 'Copy embed code'}).click();
+      await expect(page.locator('#group-view-status')).toHaveText('Embed code copied.');
+      const embed = await page.evaluate(() => navigator.clipboard.readText());
+      const slide = await guest.newPage();
+      const slideServer = require('node:http').createServer((req, res) => {
+        res.writeHead(200, {'Content-Type': 'text/html'});
+        res.end(embed);
+      });
+      await new Promise(resolve => slideServer.listen(0, '127.0.0.1', resolve));
+      try {
+        await slide.goto('http://127.0.0.1:' + slideServer.address().port);
+        const frame = slide.frameLocator('iframe');
+        await expect(slide.locator('iframe')).toHaveAttribute('src', magicLink);
+        await expect(frame.locator('main li').first()).toBeVisible();
+        await expect(frame.locator('button, input, textarea, form')).toHaveCount(0);
+        await expect(frame.getByRole('heading', {level: 1})).toBeVisible();
+        await slide.evaluate(() => { document.documentElement.style.colorScheme = 'dark'; });
+        await expect(frame.locator('html')).toHaveCSS('background-color', 'rgb(23, 33, 43)');
+        await slide.evaluate(() => { document.documentElement.style.colorScheme = 'light'; });
+        await expect(frame.locator('html')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+        const showTitle = page.getByRole('switch', {name: 'Show title'});
+        await expect(showTitle).toBeChecked();
+        await showTitle.uncheck();
+        await expect(showTitle).toBeEnabled();
+        const layout = page.getByLabel('Layout', {exact: true});
+        await expect(layout).toHaveValue('default');
+        await patchTask(page, state.task.id, {
+          assign_group_members: true, description: 'First line\nSecond line\n\nAnother topic', description_format: 'plain',
+        });
+        await layout.selectOption('meeting_schedule');
+        await expect(layout).toBeEnabled();
+        await slide.reload();
+        const schedule = frame.getByRole('table', {name: 'Meeting Schedule'});
+        await expect(frame.locator('h1')).toHaveCount(0);
+        await expect(schedule.locator('thead th')).toHaveText(['Date', 'Title', 'Description', 'Assignees']);
+        const meeting = schedule.getByRole('row').filter({hasText: 'Realtime Task'});
+        await expect(meeting.locator('.meeting-person')).toHaveText(['O Owner', 'M Member']);
+        await expect(meeting.locator('.meeting-team')).toHaveText('Project');
+        await expect(meeting.locator('.meeting-team-avatar .fa-users')).toBeVisible();
+        await expect(meeting.locator('img')).toHaveJSProperty('naturalWidth', 192);
+        await slide.setViewportSize({width: 390, height: 844});
+        expect(await meeting.evaluate(row => row.ownerDocument.documentElement.scrollWidth <= row.ownerDocument.documentElement.clientWidth)).toBeTruthy();
+        const tops = await meeting.locator('.meeting-avatar').evaluateAll(avatars => avatars.map(el => el.getBoundingClientRect().top));
+        expect(new Set(tops).size).toBe(1);
+        expect(await meeting.locator('.meeting-description').evaluate(el => el.clientHeight)).toBeLessThan(30);
+        await layout.selectOption('default');
+        await expect(layout).toBeEnabled();
+        await showTitle.check();
+        await expect(showTitle).toBeEnabled();
+        await slide.reload();
+        await expect(frame.getByRole('heading', {level: 1})).toBeVisible();
+        await expect(frame.locator('.task-list')).toBeVisible();
+      } finally {
+        slideServer.close();
+      }
+      await publish.uncheck();
+      await expect.poll(async () => (await guest.request.get(magicLink)).status()).toBe(404);
+      await enable.uncheck();
+      await expect(page.getByRole('link', {name: 'Open view'})).toHaveCount(0);
+    } finally {
+      await guest.close();
+    }
   });
 
   test('team member picker can invite an unregistered email', async ({ page, request }) => {
@@ -4673,7 +4797,7 @@ test.describe('dashboard and realtime flows', () => {
     await steps.step('Open a Team member picker, type an unregistered email, choose the invite suggestion, and verify the invitation email action succeeds.', page);
   });
 
-  test('project Team share chip updates live when the Team is renamed', async ({ page, request }) => {
+  test('project Team share chip follows the team name, color and icon live', async ({ page, request }) => {
     const steps = createStepRecorder(test.info());
     await steps.tags(['tree', 'teams', 'sharing', 'realtime']);
     const state = await fetchSeedState(request);
@@ -4701,7 +4825,7 @@ test.describe('dashboard and realtime flows', () => {
 
     await page.goto(`/tree/project/${state.project.id}`);
     await waitForTreeProjectReady(page, state.project.id, state.task.id);
-    const chip = page.locator(`.avatar-chip.is-team-share[data-team-id="${setup.teamId}"]`).first();
+    const chip = page.locator(`.project-header-avatars .is-team-share[data-team-id="${setup.teamId}"]`);
     await expect(chip).toContainText('Teaching Team');
 
     const rename = await page.evaluate(async (teamId) => {
@@ -4716,6 +4840,14 @@ test.describe('dashboard and realtime flows', () => {
     }, setup.teamId);
     expect(rename.ok).toBeTruthy();
     await expect(chip).toContainText('Teaching Team Renamed');
+    const update = await page.request.put(`/api/teams/${setup.teamId}/appearance`, {
+      form: {color: '#99c6c6', icon: 'flask', mode: 'icon'},
+    });
+    expect(update.ok()).toBeTruthy();
+    await expect(chip).toHaveCSS('border-top-color', 'rgb(153, 198, 198)');
+    await expect(chip.locator('.fa-flask')).toBeVisible();
+    await chip.hover();
+    await expect(page.locator('#team-hover-card')).toContainText('Teaching Team Renamed');
     await steps.step('Share a project with Teaching Team, rename the Team, and verify the existing project share chip updates without a refresh.', page);
   });
 
@@ -6059,6 +6191,55 @@ test.describe('dashboard and realtime flows', () => {
     await memberContext.close();
   });
 
+  test('task assignment preserves team overlap and lets people inspect a roster', async ({ page, request }) => {
+    const state = await fetchSeedState(request);
+    await login(page, state.owner.email, state.owner.password);
+    const task = await createTask(page, {project_id: state.project.id, group_id: state.group.id,
+      title: 'Overlapping teams', assignee_email: state.owner.email});
+    await page.goto('about:blank');
+    const teams = [];
+    for (const name of ['Current Students', 'Lab team']) {
+      const created = await page.request.post('/api/teams', {data: {name, member_ids: [state.member.id]}});
+      const id = (await created.json()).project.id;
+      teams.push(id);
+      expect((await page.request.post('/api/projects/' + state.project.id + '/teams', {data: {team_id: id}})).ok()).toBeTruthy();
+    }
+    await page.goto('/tree/project/' + state.project.id);
+    await waitForTreeProjectReady(page, state.project.id, task.id);
+    const row = page.locator('[data-task-row-id="' + task.id + '"]').first();
+    const divisionColor = await row.evaluate(node =>
+      getComputedStyle(node.closest('[data-tree-project-board]')).getPropertyValue('--project-color').trim());
+    await row.locator('[data-open-settings]').first().click();
+    await expect(page.locator('#task-settings-assignments [data-remove-assignment]')).toHaveCount(1);
+    for (const name of ['Current Students', 'Lab team']) {
+      await page.locator('#task-settings-assignee').focus();
+      await page.locator('#task-settings-assignee').fill(name);
+      await expect.poll(() => page.locator('.assign-suggest').evaluate(menu =>
+        menu.style.getPropertyValue('--assignment-color').trim())).toBe(divisionColor);
+      await page.locator('.assign-suggest button').filter({hasText: name}).first().click();
+      await expect(page.locator('.discussion-assignment-group').filter({hasText: name})).toHaveCount(1);
+    }
+    await expect(page.locator('.discussion-assignment-group .discussion-assignment-user')).toHaveCount(4);
+    await expect(page.locator('#task-settings-assignments [data-remove-assignment]')).toHaveCount(1);
+    await page.locator('#discussion-close').click();
+    const badge = row.locator('[data-roster]').first();
+    const shape = await badge.evaluate(el => {
+      const style = getComputedStyle(el);
+      return {square: style.width === style.height, radius: style.borderRadius};
+    });
+    expect(shape).toEqual({square: true, radius: '4px'});
+    await badge.hover();
+    await expect(page.locator('.assignment-roster .assignment-person')).toHaveCount(2);
+    await badge.click();
+    await page.mouse.move(1, 1);
+    await expect(page.locator('.assignment-roster')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.assignment-roster')).toHaveCount(0);
+    for (const id of teams) expect((await page.request.delete('/api/tasks/' + task.id + '/assigned_teams/' + id)).ok()).toBeTruthy();
+    const snapshot = await (await page.request.get('/api/tasks/' + task.id)).json();
+    expect(snapshot.assignments.map(row => row.user_id)).toEqual([state.owner.id]);
+  });
+
   test('tree shows project assignment badge after refresh instead of expanded member badges', async ({ page, request }) => {
     const steps = createStepRecorder(test.info());
     await steps.tags(['tree', 'assignments', 'project-mode', 'refresh']);
@@ -6101,7 +6282,7 @@ test.describe('dashboard and realtime flows', () => {
     const assignmentCell = page.locator(`[data-task-row-id="${task.id}"] .assignments`).first();
     await expect(assignmentCell.locator('[data-group-assignment-badge]')).toHaveCount(1);
     await expect(assignmentCell).toContainText('Project');
-    await expect(assignmentCell).not.toContainText('Owner');
+    await expect(assignmentCell.locator('[data-assignment-id]')).toHaveCount(1);
     await expect(assignmentCell).not.toContainText('Member');
     await focusTreeTask(page, task.id, 'Tree project assignment badge after refresh', [
       'The assignee column should keep the Project badge after reload.',

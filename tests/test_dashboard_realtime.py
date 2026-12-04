@@ -15,6 +15,7 @@ from pathlib import Path
 from threading import Event
 from time import perf_counter, perf_counter_ns
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import event, inspect as sqlalchemy_inspect
 
@@ -119,6 +120,122 @@ class DashboardRealtimeTestCase(unittest.TestCase):
         db.session.add(assignment)
         db.session.commit()
         return assignment
+
+    def test_group_view_access_and_public_content(self):
+        with self.app.app_context():
+            owner = self.create_user("owner@example.com")
+            outsider = self.create_user("outsider@example.com")
+            project = self.create_project(owner)
+            group = Group(project_id=project.id, name="Milestones")
+            db.session.add(group)
+            task = self.create_task(project, "Ship release", status="complete")
+            task.group_id = group.id
+            task.description = "Private discussion details"
+            self.create_task(project, "Unrelated task")
+            group_id, owner_id, outsider_id = group.id, owner.id, outsider.id
+        view = f"/view/group/{group_id}"
+        api = f"/api/groups/{group_id}"
+        guest = self.app.test_client()
+        self.login(self.client, owner_id)
+        self.assertEqual(self.client.get(view).status_code, 404)
+        self.assertEqual(self.client.patch(api, json={"view_access": "private"}).status_code, 200)
+        self.assertEqual(self.client.get(view).status_code, 200)
+        self.assertEqual(guest.get(view).status_code, 404)
+        self.login(self.client, outsider_id)
+        self.assertEqual(self.client.get(view).status_code, 404)
+        self.assertEqual(self.client.patch(api, json={"view_access": "public"}).status_code, 403)
+        self.login(self.client, owner_id)
+        def publish():
+            response = self.client.patch(api, json={"view_access": "public"})
+            self.assertEqual(response.status_code, 200)
+            return response.get_json()["view_url"]
+
+        magic_link = publish()
+        self.assertRegex(magic_link, r"^/view/shared/[A-Za-z0-9_-]{43}$")
+        self.assertEqual(self.client.get(api).get_json()["view_url"], magic_link)
+        self.assertEqual(publish(), magic_link)
+        self.assertEqual(guest.get(view).status_code, 404)
+        self.assertEqual(guest.get(magic_link + "x").status_code, 404)
+        page = guest.get(magic_link)
+        self.assertEqual(page.status_code, 200)
+        for published in (b"Milestones", b"Ship release", b"Complete"):
+            self.assertIn(published, page.data)
+        for private in (b"Private discussion details", b"Unrelated task", b"owner@example.com"):
+            self.assertNotIn(private, page.data)
+        self.assertTrue(page.cache_control.no_store)
+        self.assertEqual(guest.post(magic_link).status_code, 405)
+        for revoked_state in ("private", "off"):
+            self.assertEqual(self.client.patch(api, json={"view_access": revoked_state}).status_code, 200)
+            self.assertEqual(guest.get(magic_link).status_code, 404)
+            new_link = publish()
+            self.assertNotEqual(new_link, magic_link)
+            self.assertEqual(guest.get(magic_link).status_code, 404)
+            self.assertEqual(guest.get(new_link).status_code, 200)
+            magic_link = new_link
+
+    def test_meeting_schedule_shows_dates_descriptions_and_assignees(self):
+        with self.app.app_context():
+            owner = self.create_user("casey@example.com", "Casey Lee")
+            owner.avatar_url = "/uploads/avatars/casey.png"
+            project = self.create_project(owner)
+            group = Group(project_id=project.id, name="Lab meetings")
+            db.session.add(group)
+            undated = self.create_task(project, "Future discussion")
+            undated.group_id = group.id
+            meeting = self.create_task(project, "Lab update", due_at=datetime(2027, 1, 15))
+            meeting.group_id = group.id
+            meeting.description_format = "markdown"
+            meeting.description = "**Progress** report"
+            self.add_assignment(meeting, user=owner)
+            self.add_assignment(meeting, email="guest@example.com")
+            self.add_assignment(meeting, email="declined@example.com", status="denied")
+            owner_id, group_id = owner.id, group.id
+        self.login(self.client, owner_id)
+        api = f"/api/groups/{group_id}"
+        view = self.client.patch(api, json={"view_access": "public"}).get_json()["view_url"]
+        guest = self.app.test_client()
+        self.assertNotIn(b"Progress", guest.get(view).data)
+        self.assertEqual(self.client.patch(api, json={"view_layout": "unknown"}).status_code, 400)
+        self.assertEqual(self.client.patch(api, json={"view_layout": "meeting_schedule"}).get_json()["view_url"], view)
+        self.assertEqual(self.client.get(api).get_json()["view_layout"], "meeting_schedule")
+        page = guest.get(view)
+        for visible in (b"Jan 15, 2027", b"<strong>Progress</strong>", b"Casey Lee", b"/uploads/avatars/casey.png",
+                        b"guest", b"Unscheduled", b"Unassigned"):
+            self.assertIn(visible, page.data)
+        self.assertLess(page.data.index(b"Lab update"), page.data.index(b"Future discussion"))
+        self.assertNotIn(b"@example.com", page.data)
+        self.assertNotIn(b"declined", page.data)
+
+    def test_meeting_schedule_shows_assignment_sources_and_marks_local_dates(self):
+        with self.app.app_context():
+            owner = self.create_user("chair@example.com", "Meeting Chair")
+            member = self.create_user("member@example.com", "Inherited Member")
+            project = self.create_project(owner, name="Seminar")
+            team = self.create_project(owner, name="Current Students", is_team=True, direct_peer=member)
+            team.team_icon = "graduation-cap"
+            group = Group(project_id=project.id, name="Talks", view_access="private", view_layout="meeting_schedule")
+            db.session.add(group)
+            db.session.flush()
+            now = datetime.now(ZoneInfo(owner.timezone)).replace(tzinfo=None)
+            for offset in (-1, 0, 1):
+                task = self.create_task(project, f"Talk {offset}", due_at=now + timedelta(days=offset))
+                task.group_id = group.id
+                if offset == 0:
+                    task.assign_group_members = True
+                    task.assigned_teams.append(team)
+                    self.add_assignment(task, user=owner)
+                    db.session.add(Assignment(task_id=task.id, user_id=member.id, is_direct=False))
+            db.session.commit()
+            group_id, owner_id = group.id, owner.id
+        self.login(self.client, owner_id)
+        page = self.client.get(f"/view/group/{group_id}").get_data(as_text=True)
+        rows = dict(re.findall(r'<tr class="meeting-(\w+)">(.*?)</tr>', page, re.S))
+        self.assertIn("Talk -1", rows["past"])
+        self.assertIn("Talk 1", rows["future"])
+        for text in ('aria-current="date"', 'Today', 'Talk 0', 'fa-users', '>Project<',
+                     'Current Students', 'fa-graduation-cap', 'Meeting Chair'):
+            self.assertIn(text, rows["today"])
+        self.assertNotIn("Inherited Member", page)
 
     def test_mention_search_limits_results_within_the_discussion(self):
         with self.app.app_context():
@@ -1734,6 +1851,76 @@ class DashboardRealtimeTestCase(unittest.TestCase):
         self.assertEqual(late_client.get(f"/tree/project/{project_id}").status_code, 200)
         with self.app.app_context():
             self.assertIsNone(ProjectMember.query.filter_by(project_id=project_id, user_id=late_member_id).first())
+
+    def test_team_image_requires_access_and_survives_switching_back_to_an_icon(self):
+        with self.app.app_context():
+            owner = self.create_user("owner@example.com")
+            viewer = self.create_user("viewer@example.com")
+            third = self.create_user("third@example.com")
+            project = self.create_project(viewer)
+            team = self.create_project(owner, "Lab", is_team=True)
+            db.session.add(ProjectTeamShare(project_id=project.id, team_project_id=team.id))
+            db.session.commit()
+            team_id, owner_id, viewer_id, third_id = team.id, owner.id, viewer.id, third.id
+        url = f"/api/teams/{team_id}/appearance"
+        style = {"color": "#99c6c6", "icon": "flask", "mode": "image"}
+        self.login(self.client, owner_id)
+        bad = self.client.put(url, data=dict(style, image=(BytesIO(b"not an image"), "bad.png")))
+        self.assertEqual(bad.status_code, 400)
+        photo = BytesIO()
+        Image.new("RGB", (400, 240), "purple").save(photo, format="PNG")
+        photo.seek(0)
+        uploaded = self.client.put(url, data=dict(style, image=(photo, "lab.png")))
+        self.assertEqual(uploaded.status_code, 200)
+        image_url = uploaded.json["image"]
+        self.assertTrue(uploaded.json["use_image"])
+        icon = self.client.put(url, data=dict(style, mode="icon"))
+        self.assertFalse(icon.json["use_image"])
+        self.assertEqual(icon.json["image"], image_url)
+        self.assertTrue(self.client.put(url, data=style).json["use_image"])
+        self.login(self.client, viewer_id)
+        response = self.client.get(image_url)
+        self.assertEqual(response.mimetype, "image/webp")
+        self.assertEqual(Image.open(BytesIO(response.data)).width, 192)
+        self.assertEqual(self.client.put(url, data=style).status_code, 403)
+        self.login(self.client, third_id)
+        self.assertEqual(self.client.get(image_url).status_code, 404)
+
+    def test_team_assignment_sources_follow_membership_and_preserve_direct_assignments(self):
+        with self.app.app_context():
+            owner = self.create_user("owner@example.com")
+            member = self.create_user("member@example.com")
+            project = self.create_project(owner)
+            team = self.create_project(owner, "Lab", is_team=True)
+            owner_id, member_id, project_id, team_id = owner.id, member.id, project.id, team.id
+        self.login(self.client, owner_id)
+        create_payload = {"project_id": project_id, "title": "Review figures", "assign_team_id": team_id}
+        self.assertEqual(self.client.post("/api/tasks", json=create_payload).status_code, 400)
+        self.client.post(f"/api/projects/{project_id}/teams", json={"team_id": team_id})
+        created = self.client.post("/api/tasks", json=create_payload)
+        self.assertEqual(created.status_code, 201)
+        task_id = created.json["id"]
+        task_url = f"/api/tasks/{task_id}"
+        team_url = task_url + f"/assigned_teams/{team_id}"
+        self.assertEqual(len(self.client.put(team_url).json["assignments"]), 1)
+        self.client.post(f"/api/projects/{team_id}/members", json={"user_id": member_id})
+        snapshot = self.client.get(task_url).json
+        self.assertEqual({row["id"] for row in snapshot["assigned_teams"][0]["members"]}, {owner_id, member_id})
+        self.assertEqual({row["user_id"] for row in snapshot["assignments"]}, {owner_id, member_id})
+        owner_assignment = next(row for row in snapshot["assignments"] if row["user_id"] == owner_id)
+        direct = {"target_type": "task", "target_id": task_id, "email": "owner@example.com"}
+        self.assertEqual(self.client.post("/api/assignments", json=direct).json["id"], owner_assignment["id"])
+        removed = self.client.delete(f"/api/assignments/{owner_assignment['id']}")
+        self.assertEqual(removed.json["status"], "removed_direct")
+        self.assertEqual(len(self.client.get(task_url).json["assignments"]), 2)
+        self.client.post("/api/assignments", json=direct)
+        self.client.delete(f"/api/projects/{team_id}/members/{member_id}")
+        snapshot = self.client.get(task_url).json
+        self.assertEqual([row["user_id"] for row in snapshot["assignments"]], [owner_id])
+        self.client.delete(f"/api/projects/{project_id}/teams/{team_id}")
+        snapshot = self.client.get(task_url).json
+        self.assertEqual(snapshot["assigned_teams"], [])
+        self.assertEqual([row["id"] for row in snapshot["assignments"]], [owner_assignment["id"]])
 
     def test_removing_project_team_share_revokes_team_member_access(self):
         with self.app.app_context():

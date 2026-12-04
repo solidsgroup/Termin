@@ -2,8 +2,9 @@ from datetime import datetime
 import secrets
 
 from app.extensions import db
+from app.group_assignments import sync_group_task_assignments
 from app.identity import normalize_email
-from app.models import Project, ProjectMember, TeamInvite, User, UserEmail
+from app.models import Project, ProjectMember, ProjectTeamShare, Task, TeamInvite, User, UserEmail
 
 
 def pending_team_invite_for_email(token: str | None, email: str | None) -> TeamInvite | None:
@@ -64,6 +65,12 @@ def accept_team_invite(invite: TeamInvite, user: User) -> bool:
     created = False
     if not ProjectMember.query.filter_by(project_id=team.id, user_id=user.id).first():
         db.session.add(ProjectMember(project_id=team.id, user_id=user.id))
+        shared = db.select(ProjectTeamShare.project_id).where(ProjectTeamShare.team_project_id == team.id)
+        tasks = Task.query.filter(db.or_(Task.project_id == team.id, Task.project_id.in_(shared)),
+                                  db.or_(Task.assign_group_members, Task.assigned_teams.any()))
+        for task in tasks:
+            sync_group_task_assignments(task)
+            task.updated_at = datetime.utcnow()
         created = True
     invite.status = "accepted"
     invite.accepted_user_id = user.id

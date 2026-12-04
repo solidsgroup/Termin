@@ -1,3 +1,4 @@
+from base64 import b64encode
 from datetime import date, datetime, timedelta
 from functools import wraps
 import hashlib
@@ -17,6 +18,7 @@ from app.calendar_sync import CalendarSyncError, ensure_task_event
 from app.collaborators import get_or_create_collaborator_profile
 from app.emailer import MailDeliveryError, send_account_verification_email, send_calendar_invite_email
 from app.emailer import _escape_ics_text, _format_ics_timestamp
+from app.team_appearance import TEAM_COLORS, TEAM_COLOR_NAMES, TEAM_ICON_CATALOG, team_appearance
 from app.extensions import db
 from app.discussion_activity import build_discussion_activity_items, task_discussion_user_ids, upsert_discussion_activity
 from app.discussion_history import log_group_history, log_project_history, log_task_history
@@ -61,7 +63,7 @@ from app.models import TeamInvite, ProjectTeamShare
 from app.models import UserNotificationPreference
 from app.team_shares import accessible_project_ids_for_user, project_has_team_access
 from app.team_invites import accept_team_invite, user_matches_team_invite_email
-from app.group_assignments import serialize_group_assignment_members
+from app.group_assignments import serialize_assigned_teams, serialize_group_assignment_members
 from app.realtime import (
     _render_description,
     emit_assignment_updated,
@@ -91,7 +93,7 @@ from app.sidebar_layout import (
     top_level_sidebar_items,
 )
 from app.task_status import effective_task_status_for_user, is_complete_task_status, set_task_collaborator_status, task_status_meta_map
-from app.utils import ALL_TIMEZONE_OPTIONS, COMMON_TIMEZONE_OPTIONS, current_user, display_name_for_user, normalize_user_timezone, to_user_timezone
+from app.utils import ALL_TIMEZONE_OPTIONS, COMMON_TIMEZONE_OPTIONS, current_user, display_name_for_user, normalize_user_timezone, to_user_timezone, user_timezone
 from app.web_push import active_web_push_subscriptions_for_user, public_web_push_config
 from app.themes import DEFAULT_THEME_NAME, THEME_DEFINITIONS, color_slot_from_palette, division_effective_color, normalize_theme_name, palette_color, theme_palette
 from app.utils import is_admin as user_is_admin
@@ -951,7 +953,7 @@ def _is_allowed_avatar_upload(file_storage) -> bool:
     return suffix in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
 
 
-def _build_github_task_meta(user_id: int, task_ids: list[int], user_map: dict[int, User]) -> tuple[dict[int, dict], int | None]:
+def _build_github_task_meta(user_id: int | None, task_ids: list[int], user_map: dict[int, User]) -> tuple[dict[int, dict], int | None]:
     if not task_ids:
         return {}, None
 
@@ -979,7 +981,7 @@ def _build_github_task_meta(user_id: int, task_ids: list[int], user_map: dict[in
         else []
     )
     identities_by_provider_user_id = {identity.provider_user_id: identity for identity in github_identities}
-    sync_state = GitHubSyncState.query.filter_by(user_id=user_id).first()
+    sync_state = GitHubSyncState.query.filter_by(user_id=user_id).first() if user_id else None
 
     meta_by_task: dict[int, dict] = {}
     for link in github_links:
@@ -1608,6 +1610,96 @@ def _ensure_assignment_invite(assignment: Assignment, calendar_opt_in: bool = Fa
     return invite
 
 
+@ui_bp.get("/view/group/<int:group_id>")
+def group_view(group_id: int):
+    group = db.get_or_404(Group, group_id)
+    user = current_user()
+    if group.view_access == "off" or not user or group.project_id not in accessible_project_ids_for_user(user.id):
+        abort(404)
+    return _render_group_view(group, public=False)
+
+
+@ui_bp.get("/view/shared/<token>")
+def public_group_view(token: str):
+    group = Group.query.filter_by(public_view_token=token, view_access="public").first_or_404()
+    return _render_group_view(group, public=True)
+
+
+def _meeting_schedule_people(tasks):
+    modes = {task.id: task_assignee_mode(task) for task in tasks}
+    people = {task.id: [] for task in tasks}
+    accounts = {}
+    assignments = (
+        db.session.query(Assignment, User, CollaboratorProfile.display_name)
+        .outerjoin(User, User.id == Assignment.user_id)
+        .outerjoin(CollaboratorProfile, CollaboratorProfile.email == func.lower(Assignment.email))
+        .filter(Assignment.task_id.in_(people), Assignment.is_direct.is_(True), Assignment.status.notin_(("denied", "declined")))
+        .order_by(Assignment.id)
+    )
+    for assignment, user, collaborator_name in assignments:
+        mode = modes[assignment.task_id]
+        if mode == "none" or (mode == "volunteer" and not assignment.volunteered_at):
+            continue
+        if user:
+            accounts[user.id] = user
+        name = display_name_for_user(user) if user else collaborator_name
+        email = user.email if user else assignment.email
+        if email and (not name or name == email):
+            name = email.partition("@")[0]
+        if name:
+            people[assignment.task_id].append({"name": name, "avatar_url": user.avatar_url if user else None})
+    github_tasks, _ = _build_github_task_meta(None, list(people), accounts)
+    for task_id, issue in github_tasks.items():
+        for person in issue["assignees"]:
+            if person["role"] == "assignee":
+                people[task_id].append({"name": person["label"], "avatar_url": person["avatar_url"]})
+    return people
+
+
+def _meeting_team_badge(team):
+    badge = team_appearance(team)
+    badge["name"] = team.name
+    if badge["use_image"] and team.team_image:
+        badge["image"] = "data:image/webp;base64," + b64encode(team.team_image).decode("ascii")
+    elif badge["icon"].startswith("emoji-"):
+        badge["emoji"] = "".join(chr(int(part, 16)) for part in badge["icon"][6:].split("-"))
+    return badge
+
+
+def _render_group_view(group: Group, *, public: bool):
+    query = Task.query.filter_by(group_id=group.id, project_id=group.project_id)
+    meeting_schedule = group.view_layout == "meeting_schedule"
+    if meeting_schedule:
+        tasks = query.order_by(Task.due_at.asc().nulls_last(), Task.position, Task.id).all()
+        project = db.session.get(Project, group.project_id)
+        assigned_teams = {team.id: team for task in tasks for team in task.assigned_teams}
+        owner = db.session.get(User, project.owner_id)
+        division = db.session.get(Division, project.division_id) if project.division_id else None
+        local_now = datetime.now(user_timezone(owner))
+        tomorrow = datetime.combine(local_now.date() + timedelta(days=1), datetime.min.time(), local_now.tzinfo)
+        context = {
+            "today": local_now.date(),
+            "project_color": division_effective_color(division, owner.theme_name) if division else "#7792aa",
+            "refresh_seconds": max(1, int(tomorrow.timestamp() - local_now.timestamp()) + 1),
+            "team_badges": {key: _meeting_team_badge(team) for key, team in assigned_teams.items()},
+            "people": _meeting_schedule_people(tasks),
+            "descriptions": {task.id: _render_description(task.description, task.description_format, "plain") for task in tasks},
+        }
+    else:
+        tasks = query.order_by(Task.position, Task.id).all()
+        context = {"statuses": task_status_meta_map(tasks)}
+    response = Response(render_template("group_view.html", group=group, tasks=tasks, **context))
+    response.cache_control.no_store = True
+    response.headers["Referrer-Policy"] = "no-referrer"
+    policy = "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'"
+    if meeting_schedule:
+        policy += "; img-src 'self' https: http: data:; font-src 'self'"
+    if not public:
+        policy += "; frame-ancestors 'self'"
+    response.headers["Content-Security-Policy"] = policy
+    return response
+
+
 def tree_dashboard_path(project_id: int | None = None, group_id: int | None = None) -> str:
     if project_id is None:
         return "/tree"
@@ -1703,6 +1795,12 @@ def _render_dashboard(route_view: str | None = None, route_project_id: int | Non
         key=lambda project: ((_project_display_name_for_user(project, user.id) or "").lower(), project.id)
     )
     team_projects.sort(key=lambda project: ((project.name or "").lower(), project.id))
+    assignment_team_options = [{"id": team.id, "name": team.name, "appearance": team_appearance(team)} for team in team_projects]
+    shared_teams = db.session.query(ProjectTeamShare.project_id, Project).join(
+        Project, Project.id == ProjectTeamShare.team_project_id
+    ).filter(ProjectTeamShare.project_id.in_(accessible_project_ids), ~Project.id.in_(accessible_project_ids))
+    for project_id, team in shared_teams:
+        assignment_team_options.append({"id": team.id, "name": team.name, "project_id": project_id, "appearance": team_appearance(team)})
     active_theme_name = normalize_theme_name(getattr(user, "theme_name", None))
     sidebar_divisions = Division.query.filter_by(owner_id=user.id).order_by(Division.position.asc(), Division.name.asc(), Division.id.asc()).all()
     division_options = [
@@ -1860,7 +1958,7 @@ def _render_dashboard(route_view: str | None = None, route_project_id: int | Non
             return cached_context
         project_is_github = bool(github_project_id and project.id == github_project_id)
         pref = sidebar_pref_map.get(project.id) if _is_standard_project(project) else None
-        project_color = "#9aa6b2" if project.is_direct or getattr(project, "is_team", False) else (
+        project_color = team_appearance(project)["color"] if project.is_team else "#9aa6b2" if project.is_direct else (
             division_color_map.get(pref.division_id if pref else None, "#4cc9f0")
         )
         project_is_owner = project.owner_id == user.id
@@ -2103,7 +2201,7 @@ def _render_dashboard(route_view: str | None = None, route_project_id: int | Non
                 "task": task,
                 "project": project,
                 "group": todo_groups.get(task.group_id),
-                "division_color": "#9aa6b2" if project.is_direct or getattr(project, "is_team", False) else (
+                "division_color": team_appearance(project)["color"] if project.is_team else "#9aa6b2" if project.is_direct else (
                     division_effective_color(division, active_theme_name) if division else "#4cc9f0"
                 ),
                 "division_id": (division.id if division else None),
@@ -2389,6 +2487,9 @@ def _render_dashboard(route_view: str | None = None, route_project_id: int | Non
         tasks=tasks,
         selected_project=selected_project,
         assignments_by_task=assignments_by_task,
+        team_colors=zip(TEAM_COLORS, TEAM_COLOR_NAMES), team_icons=TEAM_ICON_CATALOG,
+        assignment_team_options=assignment_team_options,
+        assigned_teams_by_task={task.id: serialize_assigned_teams(task) for task in visible_tasks if task.assigned_teams},
         group_assignment_members_by_task=group_assignment_members_by_task,
         info_by_task=info_by_task,
         project_info=project_info,

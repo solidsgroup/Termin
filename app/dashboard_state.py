@@ -8,8 +8,9 @@ from markdown import markdown as render_markdown
 
 from app.volunteers import task_assignee_mode, volunteer_payload
 from app.discussion_activity import build_discussion_activity_items
+from app.team_appearance import team_appearance
 from app.extensions import db
-from app.group_assignments import serialize_group_assignment_members
+from app.group_assignments import serialize_assigned_teams, serialize_group_assignment_members
 from app.canvas_sync import canvas_group_metadata
 from app.google_drive_sync import google_drive_group_metadata
 from app.info_utils import load_info_payload
@@ -176,6 +177,7 @@ def _serialize_project(
         "sidebar_position": sidebar_pref.position if sidebar_pref else None,
         "is_direct": is_direct,
         "is_team": is_team,
+        "appearance": team_appearance(project) if is_team else None,
         "direct_user_a_id": project.direct_user_a_id,
         "direct_user_b_id": project.direct_user_b_id,
         "default_owner_calendar_opt_in": bool(project.default_owner_calendar_opt_in),
@@ -191,7 +193,7 @@ def _serialize_project(
         "attachments": list(info.get("attachments") or []),
         "created_at": project.created_at.isoformat() if project.created_at else None,
         "updated_at": updated_at.isoformat() if updated_at else None,
-        "division_color": "#9aa6b2" if is_direct or is_team else (
+        "division_color": team_appearance(project)["color"] if is_team else "#9aa6b2" if is_direct else (
             division_effective_color(None, theme_name) if division_id is None else None
         ),
     }
@@ -225,6 +227,7 @@ def _serialize_assignment(assignment: Assignment, user_map: dict[int, User]) -> 
     return {
         "id": assignment.id,
         "task_id": assignment.task_id,
+        "is_direct": assignment.is_direct,
         "user_id": assignment.user_id,
         "email": assignment.email,
         "status": assignment.status,
@@ -337,6 +340,7 @@ def _serialize_task(
         "status_mode": status_meta.get("mode") or "single",
         "status_percentage": status_meta.get("percentage_complete") or 0,
         "per_user_status_enabled": (status_meta.get("mode") or "single") == "multi",
+        "assigned_teams": serialize_assigned_teams(task),
         "assign_group_members": bool(task.assign_group_members),
         "group_assignment_members": serialize_group_assignment_members(task) if task.assign_group_members else [],
         "status_meta": status_meta,

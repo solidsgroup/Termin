@@ -1,0 +1,35 @@
+<div id="team-appearance-editor" class="discussion-settings-grid" hidden>
+  <div class="discussion-setting-field is-inline">
+    <span class="discussion-setting-label discussion-setting-label--row">Icon</span>
+    <div class="team-icon-controls">
+      <button type="button" class="team-icon-select" aria-label="Choose icon" title="Choose icon" data-team-icon-picker data-icons='{{ team_icons|tojson }}' aria-haspopup="menu" aria-expanded="false">
+        <span class="team-picker-label" data-team-icon-label></span>
+        <span data-team-preview class="team-avatar-preview" aria-hidden="true"></span><i class="fa-solid fa-caret-down" aria-hidden="true"></i>
+      </button>
+      <input type="file" data-team-image-field aria-label="Avatar image" accept="image/png,image/jpeg,image/webp" hidden>
+      <label class="team-outline-setting" data-team-outline-row hidden>
+        <span>Show outline</span>
+        <input type="checkbox" role="switch" data-team-image-outline checked>
+      </label>
+    </div>
+  </div>
+  <div class="discussion-setting-field is-inline">
+    <span class="discussion-setting-label discussion-setting-label--row">Color</span>
+    <details class="team-color-picker">
+      <summary aria-label="Choose team color" class="team-picker-trigger">
+        <span class="team-picker-label" data-team-color-label></span>
+        <span class="team-color-swatch" data-team-current-swatch aria-hidden="true"></span><i class="fa-solid fa-caret-down" aria-hidden="true"></i>
+      </summary>
+      <div class="team-color-options">
+        {% for color, name in team_colors %}
+          <button type="button" data-team-color="{{ color }}" aria-pressed="false">
+            <span>C{{ loop.index0 }} · {{ name }}</span>
+            <span class="team-color-swatch" style="background-color: {{ color }}" aria-hidden="true"></span>
+          </button>
+        {% endfor %}
+        <label class="team-custom-color">Custom color<input type="color" data-team-custom-color aria-label="Custom team color"></label>
+      </div>
+    </details>
+  </div>
+  <span role="status" aria-live="polite"></span>
+</div>

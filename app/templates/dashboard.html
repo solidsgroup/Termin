@@ -62,20 +62,7 @@
       <a href="{{ url_for('ui.tree_project_dashboard', project_id=project.id) }}" style="color: inherit; text-decoration: none; min-width: 0;">
         <strong data-project-title="{{ project.id }}">{{ label }}</strong>
       </a>
-      <span class="avatar-stack is-team" data-presence-project-id="{{ project.id }}" data-project-members="{{ project.id }}">
-        {% for u in viewers[:4] %}
-          <span class="avatar-chip" data-user-id="{{ u.id }}" title="{{ u.display_name or u.email }}">
-            {% if u.avatar_url %}
-              <img src="{{ u.avatar_url }}" alt="avatar" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove();" />
-            {% else %}
-              {{ (u.display_name or u.email)[0]|upper }}
-            {% endif %}
-          </span>
-        {% endfor %}
-        {% if viewers|length > 4 %}
-          <span class="avatar-chip">+{{ viewers|length - 4 }}</span>
-        {% endif %}
-      </span>
+      <termin-team-avatar data-team="{{ project.id }}" aria-hidden="true"></termin-team-avatar>
     </div>
   </div>
 {% endmacro %}
@@ -273,11 +260,10 @@
     </div>
   </div>
 {% endmacro %}
-{% macro render_group_assignment_badge(task_id, members) %}
-  <span class="badge user badge-group-assignment" data-group-assignment-badge="{{ task_id }}" title="Assigned to group">
-    {% set count = members|length %}
-    <button class="badge-icon" type="button" data-group-assignment-toggle="{{ task_id }}" aria-label="Show group members">{{ count }}</button>
-    <span class="badge-label">Project</span>
+{% macro render_group_assignment_badge(task_id, members, name="Project", team_id=none) %}
+  <span class="badge user badge-group-assignment" data-group-assignment-badge="{{ task_id }}">
+    <button type="button" class="badge-icon assignment-square" data-roster='{{ {"name":name, "members":members, "id":team_id}|tojson|forceescape }}' aria-expanded="false" aria-label="{{ name }} · {{ members|length }} people">{% if team_id %}<termin-team-avatar data-team="{{ team_id }}" aria-hidden="true"></termin-team-avatar>{% else %}<i class="fa-solid fa-users" aria-hidden="true"></i>{% endif %}</button>
+    <span class="badge-label">{{ name }}</span>
   </span>
 {% endmacro %}
 {% macro render_assignment_badge(assignment, user_map) %}
@@ -438,22 +424,19 @@
             <div class="assignments">
               {% if task.assign_group_members %}
                 {{ render_group_assignment_badge(task.id, group_assignment_members_by_task.get(task.id, [])) }}
-                {% for assignment in assignments_by_task.get(task.id, []) %}
-                  {% if not assignment.user_id %}
-                    {{ render_assignment_badge(assignment, user_map) }}
-                  {% endif %}
-                {% endfor %}
-              {% else %}
-                {% for assignment in assignments_by_task.get(task.id, []) %}
-                  {{ render_assignment_badge(assignment, user_map) }}
-                {% endfor %}
               {% endif %}
+              {% for team in assigned_teams_by_task.get(task.id, []) %}
+                {{ render_group_assignment_badge(task.id, team.members, team.name, team.id) }}
+              {% endfor %}
+              {% for assignment in assignments_by_task.get(task.id, []) if assignment.is_direct %}
+                {{ render_assignment_badge(assignment, user_map) }}
+              {% endfor %}
               <span class="assign-action">
                 {% if assignments_by_task.get(task.id, [])|length == 0 %}
                   <button class="assign-add-btn" type="button" title="Assign">+</button>
-                  <input class="assign-input hidden" placeholder="assignee@email" data-assign-input="task" data-target-id="{{ task.id }}" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" />
+                  <input class="assign-input hidden" placeholder="Name, team or email" data-assign-input="task" data-target-id="{{ task.id }}" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" />
                 {% else %}
-                  <input class="assign-input hidden" placeholder="assignee@email" data-assign-input="task" data-target-id="{{ task.id }}" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" />
+                  <input class="assign-input hidden" placeholder="Name, team or email" data-assign-input="task" data-target-id="{{ task.id }}" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" />
                   <button class="assign-add-btn" type="button" title="Assign">+</button>
                 {% endif %}
               </span>
@@ -578,6 +561,7 @@
                   <div class="todo-tree-row">
                     <label class="todo-tree-label-row">
                       <input type="checkbox" class="todo-tree-checkbox" data-todo-project="{{ project.id }}" data-division-id="team" checked />
+                      <termin-team-avatar data-team="{{ project.id }}" aria-hidden="true"></termin-team-avatar>
                       <span class="todo-tree-label">{{ project_display_names.get(project.id, project.name) }}</span>
                       <button class="todo-tree-only-btn" type="button" data-todo-only="project" data-todo-only-id="{{ project.id }}" aria-label="Show only {{ project_display_names.get(project.id, project.name) }}">only</button>
                     </label>
@@ -748,7 +732,7 @@
                         </button>
                         {% if shared_project_ids and project.id in shared_project_ids %}
                           <span class="shared-with-me-icon is-shared-in" title="Shared with me" aria-label="Shared with me"><i class="fa-regular fa-user" aria-hidden="true"></i></span>
-                        {% elif shared_out_project_ids and project.id in shared_out_project_ids %}
+                        {% elif not project.is_team and shared_out_project_ids and project.id in shared_out_project_ids %}
                           <span class="shared-with-me-icon is-sharing-out" title="Sharing with others" aria-label="Sharing with others"><i class="fa-solid fa-user-group" aria-hidden="true"></i></span>
                         {% endif %}
                         {% if tree_groups_by_project.get(project.id, []) %}
@@ -790,7 +774,7 @@
                         </button>
                         {% if shared_project_ids and project.id in shared_project_ids %}
                           <span class="shared-with-me-icon is-shared-in" title="Shared with me" aria-label="Shared with me"><i class="fa-regular fa-user" aria-hidden="true"></i></span>
-                        {% elif shared_out_project_ids and project.id in shared_out_project_ids %}
+                        {% elif not project.is_team and shared_out_project_ids and project.id in shared_out_project_ids %}
                           <span class="shared-with-me-icon is-sharing-out" title="Sharing with others" aria-label="Sharing with others"><i class="fa-solid fa-user-group" aria-hidden="true"></i></span>
                         {% endif %}
                         {% if tree_groups_by_project.get(project.id, []) %}
@@ -829,21 +813,8 @@
                 <div class="todo-tree-node is-project" data-tree-project-node="{{ project.id }}" data-tree-team-project="{{ project.id }}">
                   <div class="todo-tree-row" data-project-context="{{ project.id }}" data-project-manage="{{ 1 if team_can_manage_project else 0 }}" data-project-team="1" data-tree-project-row="{{ project.id }}" draggable="true">
                     <button class="tree-select-button" type="button" data-tree-select-type="project" data-tree-select-id="{{ project.id }}" data-tree-project-id="{{ project.id }}">
+                      <termin-team-avatar data-team="{{ project.id }}" aria-hidden="true"></termin-team-avatar>
                       <span class="todo-tree-label">{{ project_display_names.get(project.id, project.name) }}</span>
-                      <span class="avatar-stack is-team is-tree-team" data-presence-project-id="{{ project.id }}" data-project-members="{{ project.id }}">
-                        {% for u in viewers[:4] %}
-                          <span class="avatar-chip" data-user-id="{{ u.id }}" title="{{ u.display_name or u.email }}">
-                            {% if u.avatar_url %}
-                              <img src="{{ u.avatar_url }}" alt="avatar" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove();" />
-                            {% else %}
-                              {{ (u.display_name or u.email)[0]|upper }}
-                            {% endif %}
-                          </span>
-                        {% endfor %}
-                        {% if viewers|length > 4 %}
-                          <span class="avatar-chip">+{{ viewers|length - 4 }}</span>
-                        {% endif %}
-                      </span>
                     </button>
                   </div>
                 </div>
@@ -1013,7 +984,7 @@
       </div>
       <div class="tree-board" data-tree-board data-tree-ready="0" data-tree-client-board="1">
         {% if selected_project %}
-          <div class="tree-project-board" data-tree-project-board="{{ selected_project.id }}" data-tree-division-id="{{ selected_project.division_id if selected_project.division_id is not none else 'none' }}" style="--project-color: {{ selected_project_color or '#4cc9f0' }};">
+          <div class="tree-project-board{% if selected_project.is_team %} team-board{% endif %}" data-tree-project-board="{{ selected_project.id }}" data-tree-division-id="{{ selected_project.division_id if selected_project.division_id is not none else 'none' }}" style="--project-color: {{ selected_project_color or '#4cc9f0' }};">
             <div class="panel" data-tree-project-loading-panel>
               <h3>Loading project</h3>
               <p class="footer-note">Preparing {{ selected_project_display_name or selected_project.name }}.</p>
@@ -1120,7 +1091,7 @@
         <div class="project-board-header">
           <div class="project-board-header-inner">
             <div style="display: flex; align-items: center; gap: 8px;">
-              <h3 data-selected-project-title="{{ selected_project.id }}"><span data-selected-project-name>{{ selected_project_display_name }}</span></h3>
+              <h3 data-selected-project-title="{{ selected_project.id }}">{% if selected_project.is_team %}<termin-team-avatar aria-hidden="true" data-team="{{ selected_project.id }}"></termin-team-avatar> {% endif %}<span data-selected-project-name>{{ selected_project_display_name }}</span></h3>
               <span class="task-link-badges" data-entity-link-badges="project:{{ selected_project.id }}">
                 {% for link in project_info.links or [] %}
                   {% set host = link.replace('https://', '').replace('http://', '').split('/')[0] %}
@@ -1236,7 +1207,7 @@
 	                    <td>
 	                      <div class="assignments">
 	                        <span class="assign-action">
-	                          <input class="assign-input hidden" placeholder="assignee@email" data-new-task="assignee_email" data-col="4" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" disabled tabindex="-1" />
+	                          <input class="assign-input hidden" placeholder="Name, team or email" data-new-task="assignee_email" data-col="4" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" disabled tabindex="-1" />
 	                          <button class="assign-add-btn" type="button" title="Assign">+</button>
 	                        </span>
 	                      </div>
@@ -1289,7 +1260,7 @@
 	                    <td>
 	                      <div class="assignments">
 	                        <span class="assign-action">
-	                          <input class="assign-input hidden" placeholder="assignee@email" data-new-task="assignee_email" data-col="4" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" disabled tabindex="-1" />
+	                          <input class="assign-input hidden" placeholder="Name, team or email" data-new-task="assignee_email" data-col="4" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" disabled tabindex="-1" />
 	                          <button class="assign-add-btn" type="button" title="Assign">+</button>
 	                        </span>
 	                      </div>
@@ -1337,6 +1308,9 @@
     <div class="discussion-list" id="discussion-list">
       <div class="footer-note">Select a task to view discussion.</div>
     </div>
+    <script type="application/json" id="team-avatar-data">{{ assignment_team_options|tojson }}</script>
+    <script src="{{ asset_url('team-avatars.js') }}"></script>
+    <script src="{{ asset_url('assignment-groups.js') }}"></script>
     <script src="{{ asset_url('chat-figures.js') }}"></script>
     <div class="discussion-compose">
       <textarea id="discussion-input" placeholder="Write a comment..." autocomplete="termin-nope-discussion" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
@@ -1473,10 +1447,11 @@
 	          <input id="project-settings-end-date" type="date" aria-label="Project end date" />
 	        </div>
 	      </div>
+      {% include "team_appearance.html" %}
       <div class="discussion-setting-group discussion-setting-group--relationship" data-task-only>
         <span class="discussion-setting-label discussion-setting-label--row">Assign</span>
         <div class="discussion-setting-group-body">
-          <input id="task-settings-assignee" type="text" placeholder="assignee@email" aria-label="Assign" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" />
+          <input id="task-settings-assignee" type="text" placeholder="Name, team or email" aria-label="Assign" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" />
           <div class="volunteer-settings">
             <label for="task-assignment-mode">Assignment mode</label>
             <select id="task-assignment-mode">
@@ -1614,6 +1589,36 @@
       <button class="btn secondary" type="button" id="copy-task-permalink">Copy task permalink</button>
     </div>
     <div class="discussion-links-list" id="discussion-links-list"></div>
+    <section class="discussion-settings" id="group-view-settings" aria-label="Group view" hidden>
+      <div class="discussion-setting-field is-inline">
+        <label class="discussion-setting-label discussion-setting-label--row" for="group-view-enabled">Enable Views</label>
+        <input type="checkbox" role="switch" id="group-view-enabled" aria-controls="group-view-options">
+      </div>
+      <div class="discussion-settings-grid" id="group-view-options" hidden>
+        <div class="discussion-setting-field is-inline">
+          <label class="discussion-setting-label discussion-setting-label--row" for="group-view-public">Public</label>
+          <input type="checkbox" role="switch" id="group-view-public">
+        </div>
+        <div class="discussion-setting-field is-inline">
+          <label class="discussion-setting-label discussion-setting-label--row" for="group-view-show-title">Show title</label>
+          <input type="checkbox" role="switch" id="group-view-show-title">
+        </div>
+        <div class="discussion-setting-field is-inline">
+          <label class="discussion-setting-label discussion-setting-label--row" for="group-view-layout">Layout</label>
+          <select id="group-view-layout">
+            <option value="default">Default</option>
+            <option value="meeting_schedule">Meeting Schedule</option>
+          </select>
+        </div>
+        <p class="footer-note" id="group-view-help"></p>
+        <div id="group-view-actions" hidden>
+          <a class="btn secondary" id="group-view-open" target="_blank" rel="noopener">Open view</a>
+          <button class="btn secondary" type="button" id="group-view-copy">Copy link</button>
+          <button class="btn secondary" type="button" id="group-view-embed">Copy embed code</button>
+        </div>
+      </div>
+      <span class="footer-note" role="status" id="group-view-status"></span>
+    </section>
   </div>
 </aside>
 <div class="person-hover-card" id="person-hover-card" hidden aria-hidden="true"></div>
@@ -2632,7 +2637,7 @@
           '<div class="assignments">' +
             '<span class="assign-action">' +
               '<button class="assign-add-btn" type="button" title="Assign">+</button>' +
-              '<input class="assign-input hidden" placeholder="assignee@email" data-assign-input="task" data-target-id="' + taskId + '" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" />' +
+              '<input class="assign-input hidden" placeholder="Name, team or email" data-assign-input="task" data-target-id="' + taskId + '" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" />' +
             '</span>' +
             '<span class="assign-spacer"></span>' +
           '</div>' +
@@ -3567,7 +3572,7 @@
         }
         var shareIconHtml = project.is_shared_with_me
           ? '<span class="shared-with-me-icon is-shared-in" title="Shared with me" aria-label="Shared with me"><i class="fa-regular fa-user" aria-hidden="true"></i></span>'
-          : project.is_shared_out
+          : project.is_shared_out && !project.is_team
             ? '<span class="shared-with-me-icon is-sharing-out" title="Sharing with others" aria-label="Sharing with others"><i class="fa-solid fa-user-group" aria-hidden="true"></i></span>'
             : '';
 	        var hasGroups = Number(project.group_count || 0) > 0;
@@ -3630,7 +3635,8 @@
 
 	      function resolveProjectColor(project) {
 	        if (!project) return "#4cc9f0";
-	        if (project.is_direct || project.is_team) return "#9aa6b2";
+	        if (project.is_team) return teamAvatars.color(project.id) || project.appearance?.color || "#4cc9f0";
+        if (project.is_direct) return "#9aa6b2";
 	        var divisionId = project.division_id === null || project.division_id === undefined ? "" : String(project.division_id);
 	        if (divisionId) {
 	          var divisionNode = document.querySelector('[data-tree-division-node="' + divisionId + '"], [data-sidebar-division="' + divisionId + '"], .todo-tree-node[data-division-id="' + divisionId + '"]');
@@ -3767,7 +3773,7 @@
         }
         var shareIconHtml = project.is_shared_with_me
           ? '<span class="shared-with-me-icon is-shared-in" title="Shared with me" aria-label="Shared with me"><i class="fa-regular fa-user" aria-hidden="true"></i></span>'
-          : project.is_shared_out
+          : project.is_shared_out && !project.is_team
             ? '<span class="shared-with-me-icon is-sharing-out" title="Sharing with others" aria-label="Sharing with others"><i class="fa-solid fa-user-group" aria-hidden="true"></i></span>'
             : '';
         var projectDescriptionHtml = String(project.rendered_description || "").trim();
@@ -3778,16 +3784,16 @@
 	        var board = document.createElement("div");
 	        var projectColor = resolveProjectColor(project);
           var canAddGroups = !!canManage && String(project.id) !== String({{ github_project_id|default(none)|tojson }} || "");
-	        board.className = "tree-project-board";
+	        board.className = project.is_team ? "tree-project-board team-board" : "tree-project-board";
 	        board.setAttribute("data-tree-project-board", String(project.id));
           board.setAttribute("data-project-gantt-ranges", JSON.stringify(normalizeProjectGanttRanges(project.gantt_ranges || [])));
 	        board.setAttribute("data-tree-division-id", project.division_id === null || project.division_id === undefined ? "none" : String(project.division_id));
-	        board.style.setProperty("--project-color", projectColor);
+	        board.style.setProperty("--project-color", project.is_team ? teamAvatars.colorReference(project.id, projectColor) : projectColor);
 	        board.innerHTML =
           '<div class="project-board-header">' +
             '<div class="project-board-header-inner">' +
               '<div style="display: flex; align-items: center; gap: 8px;">' +
-                '<h3 data-selected-project-title="' + String(project.id) + '"><span data-selected-project-name>' + escapeTreeText(project.display_name || project.name || "Project") + '</span>' + shareIconHtml + '</h3>' +
+                '<h3 data-selected-project-title="' + String(project.id) + '">' + (project.is_team ? teamAvatars.html(project.id, project.appearance) + ' ' : '') + '<span data-selected-project-name>' + escapeTreeText(project.display_name || project.name || "Project") + '</span>' + shareIconHtml + '</h3>' +
                 '<span class="task-link-badges" data-entity-link-badges="project:' + String(project.id) + '">' + renderTreeEntityLinkBadges(project.links || []) + '</span>' +
                 '<span class="task-pill" aria-label="Project settings links and messages">' +
                   '<button class="task-pill-segment" type="button" data-open-entity="settings" data-entity-type="project" data-entity-id="' + String(project.id) + '" data-entity-title="' + escapeTreeText(project.display_name || project.name || "Project") + '"><i class="fa-solid fa-sliders" aria-hidden="true"></i></button>' +
@@ -3819,7 +3825,7 @@
                 '<button class="group-insert-btn" type="button" title="Add group">+</button>' +
               '</div>' +
             '</div>' +
-	          '<div class="panel group ungrouped-table-shell" style="--group-color: ' + projectColor + ';" data-tree-ungrouped-board="' + String(project.id) + '">' +
+	          '<div class="panel group ungrouped-table-shell" style="--group-color: var(--project-color);" data-tree-ungrouped-board="' + String(project.id) + '">' +
             '<table class="table tasks-table" data-project-id="' + String(project.id) + '" data-group-id="">' +
               '<colgroup><col style="width: 3%;"><col style="width: 47%;"><col style="width: 16%;"><col style="width: 14%;"><col style="width: 20%;"></colgroup>' +
               ((typeof renderTasksTableHeadHtml === "function")
@@ -3834,7 +3840,7 @@
                       '<td><input placeholder="New task..." data-new-task="title" data-col="1" autocomplete="termin-nope-title" autocorrect="off" autocapitalize="off" spellcheck="false" /></td>' +
                       '<td><div class="due-cell" data-due-cell onclick="return window.__openDueInput(this);"><div class="due-summary is-fallback" data-due-summary title="No Date"><span class="due-summary-label">No Date</span></div><input class="due-input hidden" type="date" data-new-task="due_at" data-col="2" data-created-at="' + new Date().toISOString().slice(0, 10) + '" data-due-mode="none" value="" disabled tabindex="-1" /></div></td>' +
                       '<td><div class="editable status-editable" contenteditable="false" data-new-task-status data-status-state="open">open</div></td>' +
-                      '<td><div class="assignments"><span class="assign-action"><input class="assign-input hidden" placeholder="assignee@email" data-new-task="assignee_email" data-col="4" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" disabled tabindex="-1" /><button class="assign-add-btn" type="button" title="Assign">+</button></span></div></td>' +
+                      '<td><div class="assignments"><span class="assign-action"><input class="assign-input hidden" placeholder="Name, team or email" data-new-task="assignee_email" data-col="4" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" disabled tabindex="-1" /><button class="assign-add-btn" type="button" title="Assign">+</button></span></div></td>' +
                     '</tr>'
                   : '') +
               '</tbody>' +
@@ -3927,8 +3933,7 @@
 	        }
 	        var projectId = String(project.id);
 	        var projectName = project.display_name || project.name || "Project";
-	        var projectColor = resolveProjectColor(project);
-        var groupDescriptionHtml = String(group.rendered_description || "").trim();
+	        var groupDescriptionHtml = String(group.rendered_description || "").trim();
 	        var block = document.createElement("div");
         block.className = "group-block";
         block.setAttribute("data-group-id", String(group.id));
@@ -3944,7 +3949,7 @@
               '<button class="group-insert-btn" type="button" title="Add group">+</button>' +
             '</div>' +
           '</div>' +
-          '<div class="panel group" style="--group-color: ' + projectColor + ';">' +
+          '<div class="panel group" style="--group-color: var(--project-color);">' +
             '<div class="group-header"' + (canManage ? ' draggable="true" data-drag-group="' + String(group.id) + '"' : '') + ' data-group-context="' + String(group.id) + '" data-group-manage="' + (canManage ? "1" : "0") + '">' +
               '<h3 class="group-title">' +
                 '<span class="group-title-text' + (canManage ? ' editable' : '') + '"' + (canManage ? ' contenteditable="true"' : '') + ' data-group-id="' + String(group.id) + '" data-field="name">' + escapeTreeText(group.name || "Group") + '</span>' +
@@ -3974,7 +3979,7 @@
                       '<td><input placeholder="New task..." data-new-task="title" data-col="1" autocomplete="termin-nope-title" autocorrect="off" autocapitalize="off" spellcheck="false" /></td>' +
                       '<td><div class="due-cell" data-due-cell onclick="return window.__openDueInput(this);"><div class="due-summary is-fallback" data-due-summary title="No Date"><span class="due-summary-label">No Date</span></div><input class="due-input hidden" type="date" data-new-task="due_at" data-col="2" data-created-at="' + new Date().toISOString().slice(0, 10) + '" data-due-mode="none" value="" disabled tabindex="-1" /></div></td>' +
                       '<td><div class="editable status-editable" contenteditable="false" data-new-task-status data-status-state="open">open</div></td>' +
-                      '<td><div class="assignments"><span class="assign-action"><input class="assign-input hidden" placeholder="assignee@email" data-new-task="assignee_email" data-col="4" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" disabled tabindex="-1" /><button class="assign-add-btn" type="button" title="Assign">+</button></span></div></td>' +
+                      '<td><div class="assignments"><span class="assign-action"><input class="assign-input hidden" placeholder="Name, team or email" data-new-task="assignee_email" data-col="4" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" disabled tabindex="-1" /><button class="assign-add-btn" type="button" title="Assign">+</button></span></div></td>' +
                     '</tr>'
                   : '') +
               '</tbody>' +
@@ -4104,6 +4109,7 @@
 	              status_meta: task.status_meta || {},
                   dependents: Array.isArray(task.dependents) ? task.dependents : [],
 	              group_id: group.id,
+	              assignment_groups: assignmentGroups.sources(task),
 	              group_name: group.name || "Group",
 	            });
 	          });
@@ -4122,11 +4128,13 @@
 	            status_percentage: task.status_percentage != null ? task.status_percentage : (((task.status_meta || {}).percentage_complete) || 0),
 	            status_meta: task.status_meta || {},
 	            group_id: "",
+	            assignment_groups: assignmentGroups.sources(task),
 	            group_name: "",
 	          });
 	        });
         return items;
       }
+
 
       function applyTreeProjectSnapshotLocal(snapshot) {
         if (!snapshot || !snapshot.project || !snapshot.project.id) return false;
@@ -5482,6 +5490,8 @@
                           (todoBucket !== "awaiting" && typeof window.__renderVolunteerButtonHtml === "function" ? window.__renderVolunteerButtonHtml(item) : "") +
                           (isTodoGantt ? '<span class="task-link-badges" data-task-link-badges="' + escapeProjectGanttText(item.id) + '">' + renderTreeEntityLinkBadges(item.links) + '</span>' : '') +
                           (typeof window.__renderDependencyBadgeHtml === "function" ? window.__renderDependencyBadgeHtml(item, { host: false }) : "") +
+                        (item.assignment_groups || assignmentGroups.sources(window.__dashboardTaskEntity?.(item.id)))
+                          .map(group => assignmentGroups.badge(item.id, group)).join("") +
                         (todoBucket === "awaiting" ? item.response_avatars_html : "") +
 		                '</div>' +
 
@@ -6491,7 +6501,7 @@
             '<a href="/tree/project/' + encodeURIComponent(project.id) + '" style="color: inherit; text-decoration: none; min-width: 0;">' +
               '<strong data-project-title="' + String(project.id) + '">' + escapeTeamText(label) + '</strong>' +
             '</a>' +
-            '<span class="avatar-stack is-team" data-presence-project-id="' + String(project.id) + '" data-project-members="' + String(project.id) + '"><span class="avatar-chip" title="' + escapeTeamText(label) + '">' + escapeTeamText((label || "T").charAt(0).toUpperCase()) + '</span></span>' +
+            teamAvatars.html(project.id, project.appearance) +
           '</div>';
         return wrapper;
       }
@@ -6542,8 +6552,8 @@
         node.innerHTML =
           '<div class="todo-tree-row" data-project-context="' + String(project.id) + '" data-project-manage="' + (canManage ? "1" : "0") + '" data-project-team="1" data-tree-project-row="' + String(project.id) + '" draggable="true">' +
             '<button class="tree-select-button" type="button" data-tree-select-type="project" data-tree-select-id="' + String(project.id) + '" data-tree-project-id="' + String(project.id) + '">' +
+              teamAvatars.html(project.id, project.appearance) +
               '<span class="todo-tree-label">' + escapeTreeTeamText(label) + '</span>' +
-              '<span class="avatar-stack is-team is-tree-team" data-presence-project-id="' + String(project.id) + '" data-project-members="' + String(project.id) + '"><span class="avatar-chip" title="' + escapeTreeTeamText(label) + '">' + escapeTreeTeamText((label || "T").charAt(0).toUpperCase()) + '</span></span>' +
             '</button>' +
           '</div>';
         return node;
@@ -6736,6 +6746,10 @@
         if (!todoTree || !project || !project.id) return false;
         var projectId = String(project.id);
         var targetDivisionId = divisionId !== undefined && divisionId !== null ? String(divisionId) : "none";
+        if (project.is_team) {
+          targetDivisionId = "team";
+          divisionColor = teamAvatars.color(project.id);
+        }
         var node = todoTree.querySelector('.todo-tree-node.is-project[data-project-id="' + projectId + '"]');
         if (!node) {
           node = document.createElement("div");
@@ -6745,6 +6759,7 @@
             '<div class="todo-tree-row">' +
               '<label class="todo-tree-label-row">' +
                 '<input type="checkbox" class="todo-tree-checkbox" data-todo-project="' + projectId + '" checked />' +
+                (project.is_team ? teamAvatars.html(project.id, project.appearance) : "") +
                 '<span class="todo-tree-label"></span>' +
                 '<button class="todo-tree-only-btn" type="button" data-todo-only="project" data-todo-only-id="' + projectId + '">only</button>' +
                 '<button class="todo-tree-toggle is-project-toggle" type="button" data-toggle-project="' + projectId + '" aria-label="Toggle project groups">▸</button>' +
@@ -7579,7 +7594,7 @@
                 var currentTask = window.__getCurrentTaskData ? window.__getCurrentTaskData() : null;
                 window.__setCurrentTaskData(Object.assign({}, currentTask || {}, { assignments: mergedAssignments }));
               }
-              if (taskMeta.assign_group_members && typeof window.__renderTaskAssignments === "function") {
+              if (assignmentGroups.sources(taskMeta).length && typeof window.__renderTaskAssignments === "function") {
                 window.__renderTaskAssignments(targetId, mergedAssignments);
               }
             }
@@ -8462,8 +8477,7 @@
     window.__renderAssignmentBadge = renderAssignmentBadge;
 
     const renderGroupAssignmentBadge = (taskId, members) => {
-      const count = Array.isArray(members) ? members.length : 0;
-      return `<span class="badge user badge-group-assignment" data-group-assignment-badge="${taskId}" title="Assigned to project"><button class="badge-icon" type="button" data-group-assignment-toggle="${taskId}" aria-label="Show project members">${count}</button><span class="badge-label">Project</span></span>`;
+      return assignmentGroups.badge(taskId, {name: "Project", members: members || []});
     };
     window.__renderGroupAssignmentBadge = renderGroupAssignmentBadge;
 
@@ -8500,13 +8514,7 @@
     };
 
     const extraAssignmentsForGroup = (task, assignments) => {
-      if (!task || !task.assign_group_members) return Array.isArray(assignments) ? assignments : [];
-      const memberIds = new Set((Array.isArray(task.group_assignment_members) ? task.group_assignment_members : []).map((member) => String(member.id || "")));
-      return (Array.isArray(assignments) ? assignments : []).filter((assignment) => {
-        if (!assignment) return false;
-        if (!assignment.user_id) return true;
-        return !memberIds.has(String(assignment.user_id));
-      });
+      return (assignments || []).filter(row => row.is_direct !== false);
     };
     window.__extraAssignmentsForGroup = extraAssignmentsForGroup;
 
@@ -8872,7 +8880,7 @@
           <div class="assignments">
             ${renderAssignmentBadgesHtml(assignments)}
             <span class="assign-action">
-              <input class="assign-input hidden" placeholder="assignee@email" data-assign-input="task" data-target-id="${id}" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" />
+              <input class="assign-input hidden" placeholder="Name, team or email" data-assign-input="task" data-target-id="${id}" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" />
               <button class="assign-add-btn" type="button" title="Assign">+</button>
             </span>
             <span class="assign-spacer"></span>
@@ -9042,7 +9050,7 @@
 
       const panel = document.createElement("div");
       panel.className = "panel group";
-      panel.style.setProperty("--group-color", groupColor);
+      panel.style.setProperty("--group-color", teamAvatars.color(projectId) ? "var(--project-color)" : groupColor);
       panel.innerHTML = `
         <div class="group-header" ${canManageGroup ? `draggable="true" data-drag-group="${groupData.id}"` : ""} data-group-context="${groupData.id}" data-group-manage="${canManageGroup ? "1" : "0"}">
           <h3 class="group-title">
@@ -9072,7 +9080,7 @@
 	                <td><input placeholder="New task..." data-new-task="title" data-col="1" autocomplete="termin-nope-title" autocorrect="off" autocapitalize="off" spellcheck="false" /></td>
 	                <td><div class="due-cell" data-due-cell onclick="return window.__openDueInput(this);"><div class="due-summary is-fallback" data-due-summary title="No Date"><span class="due-summary-label">No Date</span></div><input class="due-input hidden" type="date" data-new-task="due_at" data-col="2" data-created-at="${new Date().toISOString().slice(0, 10)}" data-due-mode="none" value="" disabled tabindex="-1" /></div></td>
 	                <td><div class="editable status-editable" contenteditable="false" data-new-task-status data-status-state="open">open</div></td>
-	                <td><div class="assignments"><span class="assign-action"><input class="assign-input hidden" placeholder="assignee@email" data-new-task="assignee_email" data-col="4" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" disabled tabindex="-1" /><button class="assign-add-btn" type="button" title="Assign">+</button></span></div></td>
+	                <td><div class="assignments"><span class="assign-action"><input class="assign-input hidden" placeholder="Name, team or email" data-new-task="assignee_email" data-col="4" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" disabled tabindex="-1" /><button class="assign-add-btn" type="button" title="Assign">+</button></span></div></td>
 	              </tr>` : ""}
           </tbody>
         </table>
@@ -9825,6 +9833,7 @@
       const rect = input.getBoundingClientRect();
       const menu = document.createElement("div");
       menu.className = "assign-suggest";
+      menu.style.setProperty("--assignment-color", window.__assignmentInputColor(input));
       menu.style.left = `${Math.max(12, rect.left)}px`;
       menu.style.top = `${Math.max(12, rect.bottom + 4)}px`;
       menu.style.visibility = "hidden";
@@ -9840,8 +9849,9 @@
 	          : (item.is_add_me || item.is_add_all || item.is_no_assignee) ? "" : `<span class="assign-meta">${item.accepted_count || 0} accepts</span>`;
 	        const avatar = item.is_add_me
 	          ? `<span class="assign-suggest-avatar is-add-me">+</span>`
+            : item.team_id ? teamAvatars.html(item.team_id, item.appearance)
             : item.is_add_all
-            ? `<span class="assign-suggest-avatar is-add-me">++</span>`
+            ? `<span class="assign-suggest-avatar assignment-square"><i class="fa-solid fa-users" aria-hidden="true"></i></span>`
 	          : item.is_no_assignee
 	          ? `<span class="assign-suggest-avatar is-no-assignee"><i class="fa-solid fa-minus" aria-hidden="true"></i></span>`
 	          : item.avatar_url
@@ -9866,6 +9876,10 @@
           if (item.is_disabled) return;
           if (item.is_no_assignee && typeof window.__markTaskNoAssigneeFromInput === "function") {
             window.__markTaskNoAssigneeFromInput(input);
+            input.value = "";
+            collapseInlineAssignInput(input);
+          } else if (item.team_id) {
+            window.__changeAssignedTeam(targetId, item.team_id, item.label);
             input.value = "";
             collapseInlineAssignInput(input);
           } else if (item.is_add_all) {
@@ -10193,39 +10207,6 @@
             if (data.status !== "deleted") return;
             const badge = document.querySelector(`[data-assignment-id='${assignmentId}']`);
             if (badge) badge.remove();
-          });
-        return;
-      }
-
-      const toggleGroupAssignment = event.target.closest("[data-group-assignment-toggle]");
-      if (toggleGroupAssignment) {
-        const taskId = toggleGroupAssignment.getAttribute("data-group-assignment-toggle");
-        if (!taskId) return;
-        if (window.__taskIdIsLocked(taskId)) return;
-        fetch("/api/tasks/" + taskId, {
-          method: "PATCH",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ assign_group_members: false }),
-        })
-          .then(function (res) { return res.json().catch(function () { return {}; }); })
-          .then(function (task) {
-            if (!task || !task.id) return;
-            if (typeof window.__applyTaskRowUpdate === "function") {
-              window.__applyTaskRowUpdate(task);
-            }
-            if (typeof window.__renderTaskAssignments === "function") {
-              window.__renderTaskAssignments(task.id, task.assignments || []);
-            }
-            if (typeof window.__setCurrentTaskData === "function") {
-              var currentTask = window.__getCurrentTaskData ? window.__getCurrentTaskData() : null;
-              if (currentTask && String(currentTask.id || "") === String(task.id)) {
-                window.__setCurrentTaskData(Object.assign({}, currentTask, task));
-                if (typeof window.__renderTaskSettings === "function") {
-                  window.__renderTaskSettings();
-                }
-              }
-            }
           });
         return;
       }
@@ -11462,7 +11443,8 @@
 
     function quickTaskProjectColor(project) {
       if (!project) return "#4cc9f0";
-      if (project.is_direct || project.is_team) return "#9aa6b2";
+      if (project.is_team) return teamAvatars.color(project.id) || project.appearance?.color || "var(--accent)";
+        if (project.is_direct) return "#9aa6b2";
       if (project.division_id != null) {
         var division = quickTaskEntityMap("divisions")[String(project.division_id)];
         if (division && division.color) return division.color;
@@ -11562,7 +11544,7 @@
           var selected = String(quickTaskSelection.projectId || "") === String(project.id) && !quickTaskSelection.groupId;
           html.push(
             '<button class="quick-task-project-option' + (selected ? ' is-selected' : '') + '" type="button" data-quick-task-select-project="' + quickTaskEscape(project.id) + '" style="--quick-task-option-color:#9aa6b2;">' +
-              '<span class="quick-task-project-option-dot"></span>' +
+              teamAvatars.html(project.id, project.appearance) +
               '<span class="quick-task-option-copy">' +
                 '<span class="quick-task-option-title">' + quickTaskEscape(project.display_name || project.name || "Team") + '</span>' +
                 '<span class="quick-task-option-meta">Team task</span>' +
@@ -11809,6 +11791,8 @@
 
     function quickTaskAssigneeAvatarHtml(member, className) {
       var label = String((member && (member.display_name || member.email)) || "?").trim() || "?";
+      if (member.team_id) return teamAvatars.html(member.team_id, member.appearance);
+      if (member.value) return '<span class="quick-task-assignee-avatar assignment-square"><i class="fa-solid fa-users" aria-hidden="true"></i></span>';
       var initial = label.charAt(0).toUpperCase();
       var avatarUrl = String((member && member.avatar_url) || "").trim();
       return '<span class="' + (className || "quick-task-assignee-avatar") + (avatarUrl ? ' has-photo' : '') + '">' +
@@ -11840,7 +11824,7 @@
       if (!quickTaskAssigneeSelect) return;
       var selectedEmail = String(quickTaskAssigneeSelect.value || "").trim();
       var selectedMember = quickTaskAssigneeOptions.find(function (member) {
-        return String((member && member.email) || "").trim() === selectedEmail;
+        return String(member.value || member.email || "").trim() === selectedEmail;
       }) || quickTaskAssigneeOptions[0] || null;
       if (quickTaskAssigneeTrigger) quickTaskAssigneeTrigger.disabled = !selectedMember;
       if (quickTaskAssigneeLabel) {
@@ -11852,7 +11836,8 @@
         var avatarLabel = String((selectedMember && (selectedMember.display_name || selectedMember.email)) || "?").trim() || "?";
         var avatarUrl = String((selectedMember && selectedMember.avatar_url) || "").trim();
         quickTaskAssigneeAvatar.classList.toggle("has-photo", !!avatarUrl);
-        quickTaskAssigneeAvatar.innerHTML = '<span aria-hidden="true">' + quickTaskEscape(avatarLabel.charAt(0).toUpperCase()) + '</span>' +
+        quickTaskAssigneeAvatar.classList.toggle("assignment-square", !!selectedMember?.value);
+        quickTaskAssigneeAvatar.innerHTML = selectedMember?.team_id ? teamAvatars.html(selectedMember.team_id, selectedMember.appearance) : selectedMember?.value ? '<i class="fa-solid fa-users" aria-hidden="true"></i>' : '<span aria-hidden="true">' + quickTaskEscape(avatarLabel.charAt(0).toUpperCase()) + '</span>' +
           (avatarUrl ? '<img src="' + quickTaskEscape(avatarUrl) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove();" />' : '');
       }
       if (!quickTaskAssigneeList) return;
@@ -11862,13 +11847,13 @@
         return [member && member.display_name, member && member.email].join(" ").toLowerCase().indexOf(searchValue) >= 0;
       });
       quickTaskAssigneeList.innerHTML = visibleOptions.map(function (member) {
-        var email = String((member && member.email) || "").trim();
+        var email = String(member.value || member.email || "").trim();
         var label = String((member && (member.display_name || member.email)) || email || "User").trim();
         var isSelected = email === selectedEmail;
         return '<button class="quick-task-assignee-option' + (isSelected ? ' is-selected' : '') + '" type="button" data-quick-task-assignee-option="' + quickTaskEscape(email) + '" aria-selected="' + (isSelected ? 'true' : 'false') + '">' +
           quickTaskAssigneeAvatarHtml(member) +
           '<span class="quick-task-assignee-option-copy"><span class="quick-task-assignee-option-title">' + quickTaskEscape(label) + '</span>' +
-          (email && email !== label ? '<span class="quick-task-assignee-option-meta">' + quickTaskEscape(email) + '</span>' : '') + '</span>' +
+          (member.value ? '' : email && email !== label ? '<span class="quick-task-assignee-option-meta">' + quickTaskEscape(email) + '</span>' : '') + '</span>' +
         '</button>';
       }).join("") || '<div class="footer-note quick-task-project-empty">' + (searchValue ? 'No matching assignees.' : 'No assignees available.') + '</div>';
       if (quickTaskAssigneePicker && !quickTaskAssigneePicker.classList.contains("hidden")) {
@@ -11892,7 +11877,7 @@
       if (quickTaskAssigneeTrigger) quickTaskAssigneeTrigger.disabled = true;
       if (quickTaskAssigneeLabel) quickTaskAssigneeLabel.textContent = "Loading...";
       quickTaskSetAssigneePickerOpen(false);
-      return fetch("/api/projects/" + encodeURIComponent(projectId) + "/members", {
+      return fetch("/api/projects/" + encodeURIComponent(projectId) + "/members?assignment_teams=1", {
         credentials: "same-origin",
         headers: { "Accept": "application/json" },
       })
@@ -11900,6 +11885,8 @@
         .then(function (result) {
           if (!result.ok) throw new Error((result.data && result.data.error) || "Could not load assignees");
           var members = Array.isArray(result.data && result.data.members) ? result.data.members : [];
+          members = members.concat([{value: "project", display_name: "Project members"}],
+            (result.data.teams || []).map(team => ({value: "team:" + team.id, display_name: team.name, team_id: team.id, appearance: team.appearance})));
           quickTaskAssigneeCache[key] = members;
           quickTaskPopulateAssigneeOptions(members);
           return members;
@@ -11922,7 +11909,7 @@
       var normalizedMe = String(dashboardUserEmail || "").trim().toLowerCase();
       var defaultValue = "";
       quickTaskAssigneeSelect.innerHTML = options.map(function (member) {
-        var email = String((member && member.email) || "").trim();
+        var email = String(member.value || member.email || "").trim();
         var label = String((member && (member.display_name || member.email)) || email || "User").trim();
         if (!defaultValue && email && email.toLowerCase() === normalizedMe) {
           defaultValue = email;
@@ -11930,7 +11917,7 @@
         return '<option value="' + quickTaskEscape(email) + '">' + quickTaskEscape(label) + '</option>';
       }).join("");
       if (!defaultValue && options.length) {
-        defaultValue = String((options[0] && options[0].email) || "").trim();
+        defaultValue = String(options[0].value || options[0].email || "").trim();
       }
       if (!options.length) {
         options = [{
@@ -12069,6 +12056,13 @@
         due_mode: quickTaskDueModeValue,
         due_at: quickTaskDueModeValue === "date" && quickTaskDateInput ? quickTaskDateInput.value : null,
       };
+      if (payload.assignee_email === "project") {
+        payload.assign_group_members = true;
+        delete payload.assignee_email;
+      } else if (payload.assignee_email.startsWith("team:")) {
+        payload.assign_team_id = Number(payload.assignee_email.slice(5));
+        delete payload.assignee_email;
+      }
       if (quickTaskDueModeValue === "relative" && quickTaskDateInput) {
         payload.due_relative_task_id = quickTaskDateInput.getAttribute("data-due-relative-task-id") || "";
         payload.due_relative_days = quickTaskDateInput.getAttribute("data-due-relative-days") || "0";
@@ -12787,9 +12781,6 @@
               row.className = "share-item";
               const meta = document.createElement("div");
               meta.className = "meta";
-              const avatar = document.createElement("span");
-              avatar.className = "avatar-chip";
-              avatar.textContent = (team.display_name || team.name || "T")[0].toUpperCase();
               const label = document.createElement("div");
               label.className = "label";
               label.textContent = team.display_name || team.name || "Team";
@@ -12799,7 +12790,7 @@
               tag.className = "muted";
               tag.textContent = `Team · ${Number(team.member_count || 0)} member${Number(team.member_count || 0) === 1 ? "" : "s"}`;
               metaWrap.appendChild(tag);
-              meta.appendChild(avatar);
+              meta.insertAdjacentHTML("afterbegin", teamAvatars.html(team.id, team.appearance));
               meta.appendChild(metaWrap);
               row.appendChild(meta);
               const actions = document.createElement("div");
@@ -12901,7 +12892,7 @@
 	          if (index === shareSuggestActiveIndex) {
 	            btn.classList.add("is-active");
 	          }
-	          const avatar = isInvite
+	          const avatar = isTeam ? teamAvatars.html(item.id, item.appearance) : isInvite
 	            ? '<span class="assign-suggest-avatar"><i class="fa-solid fa-envelope" aria-hidden="true"></i></span>'
 	            : item.avatar_url
 	            ? '<span class="assign-suggest-avatar"><img src="' + escapeHtml(item.avatar_url) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.parentNode.textContent=' + JSON.stringify(initial) + '; this.remove();" /></span>'
@@ -16881,7 +16872,8 @@
       var myEmailKey = currentUserEmail ? "email:" + String(currentUserEmail || "").trim().toLowerCase() : "";
       function dashboardAccentColorForProject(project) {
         if (project) {
-          if (project.is_direct || project.is_team) return "#9aa6b2";
+          if (project.is_team) return teamAvatars.color(project.id) || project.appearance?.color || "var(--accent)";
+        if (project.is_direct) return "#9aa6b2";
           var directColor = String(project.division_color || project.color || "").trim();
           if (directColor) return directColor;
           if (project.division_id !== null && project.division_id !== undefined && project.division_id !== "") {
@@ -17626,6 +17618,18 @@
       return updateTaskAssigneeMode(taskId, "default");
     };
 
+    function assignmentProjectColor(projectId) {
+      if (!projectId) return "";
+      const id = Number(projectId);
+      const board = document.querySelector('[data-tree-project-board="' + id + '"]');
+      if (board) return getComputedStyle(board).getPropertyValue("--project-color");
+      const task = document.querySelector('.todo-item[data-project-id="' + id + '"]');
+      if (task) return getComputedStyle(task).getPropertyValue("--todo-color");
+      return todoMetaFor(projectId, null).divisionColor;
+    }
+    window.__assignmentInputColor = input => assignmentProjectColor(assignInputProjectId(input))
+      || getComputedStyle(input).getPropertyValue("--project-color");
+
     function withAssignSpecialSuggestions(input, results) {
       var list = typeof window.__withAddMeSuggestion === "function"
         ? window.__withAddMeSuggestion(results)
@@ -17635,6 +17639,7 @@
         list.splice(1, 0, {
           type: "action",
           is_add_all: true,
+          label: input === taskSettingsFollowerEl ? "Follow project" : "Project members",
           email: "",
           accepted_count: 0,
         });
@@ -17642,7 +17647,12 @@
       var taskId = assignmentTaskIdForInput(input);
       if (taskId) {
         var task = assignmentTaskForInput(input) || {};
-        var hasAssignments = (Array.isArray(task.assignments) && task.assignments.length > 0) || !!task.assign_group_members;
+        const teams = {{ assignment_team_options|tojson }};
+        const selected = new Set((task.assigned_teams || []).map(team => team.id));
+        const query = input.value.trim().toLowerCase();
+        list.splice(2, 0, ...teams.filter(team => (!team.project_id || String(team.project_id) === String(projectId)) && !selected.has(team.id) && team.name.toLowerCase().includes(query))
+          .map(team => ({team_id: team.id, appearance: team.appearance, label: team.name, meta_label: "Team"})));
+        var hasAssignments = (Array.isArray(task.assignments) && task.assignments.length > 0) || assignmentGroups.sources(task).length > 0;
         list.splice(projectId ? 2 : 1, 0, {
           type: "action",
           is_no_assignee: true,
@@ -17689,6 +17699,7 @@
       var rect = input.getBoundingClientRect();
       var menu = document.createElement("div");
       menu.className = "assign-suggest";
+      menu.style.setProperty("--assignment-color", window.__assignmentInputColor(input));
       menu.style.left = rect.left + window.scrollX + "px";
       menu.style.top = rect.bottom + window.scrollY + 4 + "px";
       input._suggestItems = items;
@@ -17718,8 +17729,9 @@
           }
           var avatar = item.is_add_me
             ? '<span class="assign-suggest-avatar is-add-me">+</span>'
+            : item.team_id ? teamAvatars.html(item.team_id, item.appearance)
             : item.is_add_all
-            ? '<span class="assign-suggest-avatar is-add-me">++</span>'
+            ? '<span class="assign-suggest-avatar assignment-square"><i class="fa-solid fa-users" aria-hidden="true"></i></span>'
             : item.is_no_assignee
             ? '<span class="assign-suggest-avatar is-no-assignee"><i class="fa-solid fa-minus" aria-hidden="true"></i></span>'
             : item.suggest_icon_html
@@ -18176,6 +18188,7 @@
 
     function renderTeamAvatarChip(team) {
       var label = team.display_name || team.name || "Team";
+      teamAvatars.update(team.appearance);
       var count = Number(team.member_count || 0);
       var title = label + (count ? " · " + count + " member" + (count === 1 ? "" : "s") : "");
       var memberPayload = "";
@@ -18184,7 +18197,7 @@
       } catch (err) {
         memberPayload = "";
       }
-      return '<span class="avatar-chip is-team-share" data-team-id="' + escapeHtml(team.id) + '" data-team-name="' + escapeHtml(label) + '" data-team-member-count="' + escapeHtml(String(count)) + '" data-team-members="' + escapeHtml(memberPayload) + '" title="' + escapeHtml(title) + '"><i class="fa-solid fa-user-group" aria-hidden="true"></i><span class="team-share-name">' + escapeHtml(label) + '</span></span>';
+      return '<span class="avatar-chip is-team-share" data-team-id="' + escapeHtml(team.id) + '" data-team-name="' + escapeHtml(label) + '" data-team-member-count="' + escapeHtml(String(count)) + '" data-team-members="' + escapeHtml(memberPayload) + '" title="' + escapeHtml(title) + '">' + teamAvatars.html(team.id) + '<span class="team-share-name">' + escapeHtml(label) + '</span></span>';
     }
 
     function updateTeamShareChipsForProject(project) {
@@ -18628,65 +18641,23 @@
           '</div>'
         );
       }
-      if (currentTaskData && currentTaskData.assign_group_members) {
-        var projectAssignmentCount = Array.isArray(currentTaskData.group_assignment_members) ? currentTaskData.group_assignment_members.length : 0;
-        var projectRow = (
-          '<div class="discussion-assignment-row discussion-assignment-row--project-assign">' +
-            '<div class="discussion-assignment-user">' +
-              '<button class="discussion-assignment-avatar" type="button" data-disable-assign-project="1" aria-label="Stop assigning project members">' +
-                '<span class="badge-initial">' + escapeHtml(String(projectAssignmentCount)) + '</span>' +
-                '<span class="badge-x">×</span>' +
-              '</button>' +
-              '<div class="discussion-assignment-meta">' +
-                '<div class="discussion-assignment-name">Project</div>' +
-                '<div class="discussion-assignment-email">' + escapeHtml(String(projectAssignmentCount)) + ' people</div>' +
-              '</div>' +
-            '</div>' +
-            '<div class="discussion-assignment-status"><span class="discussion-assignment-pill is-account">Assigned</span></div>' +
-          '</div>'
-        );
-        var projectExtraAssignments = typeof window.__extraAssignmentsForGroup === "function"
-          ? window.__extraAssignmentsForGroup(currentTaskData, assignments || [])
-          : [];
-        if (!projectExtraAssignments.length) {
-          return projectRow;
-        }
-        return projectRow + projectExtraAssignments.map(function (assignment) {
-          var label = assignment.display_name || assignment.display_email || assignment.email || "User";
-          var secondary = assignment.user_id ? (assignment.display_email || assignment.email || "") : (assignment.email || "");
-          var status = assignment.status || "draft";
-          var avatarUrl = assignment.avatar_url;
-          var initial = label.trim().slice(0, 1).toUpperCase();
-          var statusContent = assignment.user_id
-            ? '<span class="discussion-assignment-pill is-account">Account</span>'
-            : status === "draft"
-            ? '<button class="btn link" type="button" data-send-link="' + assignment.id + '">Send link</button>'
-            : status === "link_sent"
-            ? '<button class="btn link" type="button" data-send-link="' + assignment.id + '">Resend</button>'
-            : '<span class="discussion-assignment-pill">' + escapeHtml(status) + '</span>';
-          return (
-            '<div class="discussion-assignment-row" data-assignment-id="' + assignment.id + '">' +
-              '<div class="discussion-assignment-user">' +
-                '<button class="discussion-assignment-avatar' + (avatarUrl ? ' has-photo' : '') + '" type="button" data-remove-assignment="' + assignment.id + '"' + (assignment.user_id ? ' data-user-id="' + escapeHtml(String(assignment.user_id)) + '"' : '') + ' aria-label="Remove assignment for ' + escapeHtml(label) + '">' +
-                  '<span class="badge-initial">' + escapeHtml(initial) + '</span>' +
-                  (avatarUrl ? '<img class="badge-photo" src="' + escapeHtml(avatarUrl) + '" alt="avatar" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest(&quot;.discussion-assignment-avatar&quot;).classList.remove(&quot;has-photo&quot;); this.remove();" />' : '') +
-                  '<span class="badge-x">×</span>' +
-                '</button>' +
-                '<div class="discussion-assignment-meta">' +
-                  '<div class="discussion-assignment-name">' + escapeHtml(label) + '</div>' +
-                  (secondary ? '<div class="discussion-assignment-email">' + escapeHtml(secondary) + '</div>' : '') +
-                '</div>' +
-              '</div>' +
-              '<div class="discussion-assignment-status">' + statusContent + '</div>' +
-            '</div>'
-          );
-        }).join("");
-      }
-      var rows = Array.isArray(assignments) ? assignments : [];
+      const groups = assignmentGroups.sources(currentTaskData);
+      const byUser = new Map((assignments || []).map(row => [row.user_id, row]));
+      const grouped = groups.map(group =>
+        '<section class="discussion-assignment-group"><header>' +
+        assignmentGroups.badge(currentTaskId, group) +
+        '<button class="btn link" type="button" ' +
+        (group.id ? 'data-remove-assigned-team="' + Number(group.id) + '"' : 'data-disable-assign-project="1"') +
+        ' aria-label="Remove ' + escapeHtml(group.name) + ' assignment">Remove</button></header>' +
+        group.members.map(member => byUser.has(member.id) ? renderRow(byUser.get(member.id), true) : '').join('') + '</section>'
+      ).join("");
+      var rows = (assignments || []).filter(row => !groups.length || row.is_direct !== false);
       if (!rows.length) {
-        return '<div class="footer-note">No collaborators yet.</div>';
+        return grouped || '<div class="footer-note">No collaborators yet.</div>';
       }
-      return rows.map(function (assignment) {
+      return grouped + (groups.length ? "<strong>Individuals</strong>" : "") + rows.map(row => renderRow(row, false)).join("");
+
+      function renderRow(assignment, inherited) {
         var label = assignment.display_name || assignment.display_email || assignment.email || "User";
         var secondary = assignment.user_id ? (assignment.display_email || assignment.email || "") : (assignment.email || "");
         var status = assignment.status || "draft";
@@ -18712,11 +18683,11 @@
         return (
           '<div class="discussion-assignment-row" data-assignment-id="' + assignment.id + '"' + (responseState ? ' data-assignment-response="' + responseState + '"' : '') + '>' +
             '<div class="discussion-assignment-user">' +
-              '<button class="discussion-assignment-avatar' + (avatarUrl ? ' has-photo' : '') + '" type="button" data-remove-assignment="' + assignment.id + '"' + (assignment.user_id ? ' data-user-id="' + escapeHtml(String(assignment.user_id)) + '"' : '') + ' aria-label="Remove assignment for ' + escapeHtml(label) + '">' +
+              (inherited ? '<span class="discussion-assignment-avatar' + (avatarUrl ? ' has-photo' : '') + '" title="' + escapeHtml(secondary) + '">' :
+              '<button class="discussion-assignment-avatar' + (avatarUrl ? ' has-photo' : '') + '" type="button" data-remove-assignment="' + assignment.id + '"' + (assignment.user_id ? ' data-user-id="' + escapeHtml(String(assignment.user_id)) + '"' : '') + ' aria-label="Remove assignment for ' + escapeHtml(label) + '">') +
                 '<span class="badge-initial">' + escapeHtml(initial) + '</span>' +
                 (avatarUrl ? '<img class="badge-photo" src="' + escapeHtml(avatarUrl) + '" alt="avatar" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.closest(&quot;.discussion-assignment-avatar&quot;).classList.remove(&quot;has-photo&quot;); this.remove();" />' : '') +
-                '<span class="badge-x">×</span>' +
-              '</button>' +
+                (inherited ? '</span>' : '<span class="badge-x">×</span></button>') +
               '<div class="discussion-assignment-meta">' +
                 '<div class="discussion-assignment-name"' + (responseLabel ? ' title="' + escapeHtml(responseLabel) + '"' : '') + '>' + escapeHtml(label) + '</div>' +
                 (secondary ? '<div class="discussion-assignment-email">' + escapeHtml(secondary) + '</div>' : '') +
@@ -18725,7 +18696,7 @@
             '<div class="discussion-assignment-status">' + statusContent + '</div>' +
           '</div>'
         );
-      }).join("");
+      }
     }
 
     function renderSettingsFollowerRows(followers) {
@@ -18952,7 +18923,7 @@
         event.stopPropagation();
         var choice = pollChoiceDraft[Number(iconButton.dataset.choiceIcon)];
         var taskId = pollChoiceTaskId;
-        window.__openPollResponseIconPicker(iconButton, pollChoiceIcons, function (icon) {
+        window.__openIconEmojiPicker(iconButton, pollChoiceIcons, function (icon) {
           if (String(taskId) !== String(pollChoiceTaskId)) return;
           choice.icon = icon;
           pollChoiceDirty = true;
@@ -20472,7 +20443,7 @@
 
     function mergeTaskStatusPayload(existingTask, drawerTask, incomingTask) {
       var mergedTask = Object.assign({}, existingTask || {}, drawerTask || {}, incomingTask || {});
-      var canonicalStatusFields = ["status", "status_mode", "status_percentage", "per_user_status_enabled", "status_meta", "assignments", "followers", "assign_group_members", "group_assignment_members", "follow_project_members", "project_follower_members"];
+      var canonicalStatusFields = ["status", "status_mode", "status_percentage", "per_user_status_enabled", "status_meta", "assignments", "followers", "assign_group_members", "assigned_teams", "group_assignment_members", "follow_project_members", "project_follower_members"];
       var applyCanonicalFields = function (target, source) {
         if (!source || typeof source !== "object") return;
         canonicalStatusFields.forEach(function (field) {
@@ -20535,6 +20506,7 @@
     }
 
     function renderTaskSettings() {
+      teamAvatars.edit(null);
       if (currentEntityType !== "task") { document.getElementById("discussion-volunteer").innerHTML = ""; return; }
       if (!taskSettingsTitleEl || !taskSettingsDueEl || !taskSettingsStatusEl || !taskSettingsMetaEl) return;
       drawer.setAttribute("data-is-direct", "0");
@@ -20710,8 +20682,9 @@
         var assignments = Array.isArray(task.assignments) ? task.assignments : [];
         var hasNoAssigneeIntent = String(task.assignee_mode || "default") === "none";
         taskSettingsAssignmentsEl.style.display = assignments.length || hasNoAssigneeIntent ? "" : "none";
+        taskSettingsAssignmentsEl.style.setProperty("--assignment-color", assignmentProjectColor(task.project_id));
         taskSettingsAssignmentsEl.innerHTML = renderSettingsAssignmentRows(assignments);
-        taskSettingsAssignmentsEl.querySelectorAll("[data-remove-assignment], [data-remove-assignee-intent]").forEach(function (button) {
+        taskSettingsAssignmentsEl.querySelectorAll("[data-remove-assignment], [data-remove-assignee-intent], [data-remove-assigned-team], [data-disable-assign-project]").forEach(function (button) {
           button.disabled = locked;
         });
       }
@@ -20867,6 +20840,7 @@
       }
       if (!taskSettingsTitleEl || !taskSettingsMetaEl) return;
       var entity = currentEntityData || {};
+      teamAvatars.edit(currentEntityType === "project" ? entity.appearance : null);
       currentTaskData = null;
       if (discussionLockToggleEl) {
         discussionLockToggleEl.hidden = true;
@@ -21351,6 +21325,34 @@
           return result;
         });
     }
+
+    window.__changeAssignedTeam = async function(taskId, teamId, name, remove = false) {
+      if (!taskId || window.__taskIdIsLocked(taskId)) return;
+      const url = "/api/tasks/" + Number(taskId) + "/assigned_teams/" + Number(teamId);
+      try {
+        let response = await fetch(url, {method: remove ? "DELETE" : "PUT"});
+        let data = await response.json();
+        if (data.share_required) {
+          if (!await terminDialog.show({title: "Share project with " + name + "?",
+              message: "Current and future members of " + name + " will have access to " + data.project_name + ".",
+              action: "Share and assign"})) return;
+          const share = await fetch("/api/projects/" + data.project_id + "/teams", {method: "POST",
+            headers: {"Content-Type": "application/json"}, body: JSON.stringify({team_id: teamId})});
+          if (!share.ok) throw new Error("Could not share the project.");
+          response = await fetch(url, {method: "PUT"});
+          data = await response.json();
+        }
+        if (!response.ok) throw new Error(data.error || "Could not update assignment.");
+        mergeDashboardTask(data);
+        applyTaskRowUpdate(data);
+        if (String(currentTaskId) === String(taskId)) {
+          currentTaskData = Object.assign({}, currentTaskData, data);
+          renderTaskSettings();
+        }
+      } catch (error) {
+        terminDialog.notice("Team assignment", error.message);
+      }
+    };
 
     function createSettingsAssignmentsForGroup() {
       if (!currentTaskId) return Promise.resolve(null);
@@ -21925,7 +21927,95 @@
         .catch(function (err) { console.error('persistEntitySettings failed', err); });
     }
 
+    const groupViewSettings = document.getElementById("group-view-settings");
+    const viewEnabled = document.getElementById("group-view-enabled");
+    const viewPublic = document.getElementById("group-view-public");
+    const viewLayout = document.getElementById("group-view-layout");
+    const viewShowTitle = document.getElementById("group-view-show-title");
+    const viewLink = document.getElementById("group-view-open");
+    const viewEmbed = document.getElementById("group-view-embed");
+    const viewMessage = document.getElementById("group-view-status");
+    const pendingGroupViews = new Set();
+
+    function renderGroupViewSettings() {
+      const group = currentEntityType === "group" && currentEntityData;
+      groupViewSettings.hidden = !group || !group.view_access;
+      if (groupViewSettings.hidden) {
+        viewMessage.textContent = "";
+        return;
+      }
+      const enabled = group.view_access !== "off";
+      const isPublic = group.view_access === "public";
+      viewEnabled.checked = enabled;
+      viewPublic.checked = isPublic;
+      viewEnabled.disabled = pendingGroupViews.has(group.id);
+      viewPublic.disabled = viewEnabled.disabled || !enabled;
+      viewLayout.disabled = viewEnabled.disabled;
+      viewShowTitle.disabled = viewEnabled.disabled;
+      viewShowTitle.checked = group.view_show_title !== false;
+      viewLayout.value = group.view_layout || "default";
+      document.getElementById("group-view-options").hidden = !enabled;
+      document.getElementById("group-view-actions").hidden = !group.view_url;
+      viewEmbed.hidden = !isPublic;
+      if (group.view_url) viewLink.href = group.view_url;
+      else viewLink.removeAttribute("href");
+      document.getElementById("group-view-copy").textContent = isPublic ? "Copy magic link" : "Copy link";
+      const fields = viewLayout.value === "meeting_schedule" ? "dates, task titles, descriptions, and assignee names and avatars" : "task titles, statuses, and due dates";
+      document.getElementById("group-view-help").textContent = isPublic
+        ? "Anyone with the magic link can see this group’s " + fields + ". Turn Public off to revoke it."
+        : "Only signed-in project members can open this view.";
+    }
+
+    groupViewSettings.addEventListener("change", async function (event) {
+      const id = currentEntityData.id;
+      let changes;
+      if (event.target === viewLayout) changes = {view_layout: viewLayout.value};
+      else if (event.target === viewShowTitle) changes = {view_show_title: viewShowTitle.checked};
+      else if (event.target === viewEnabled) changes = {view_access: viewEnabled.checked ? "private" : "off"};
+      else changes = {view_access: viewPublic.checked ? "public" : "private"};
+      pendingGroupViews.add(id);
+      viewEnabled.disabled = viewPublic.disabled = viewLayout.disabled = viewShowTitle.disabled = true;
+      viewMessage.textContent = "";
+      try {
+        const response = await fetch("/api/groups/" + id, {
+          method: "PATCH",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(changes),
+        });
+        if (!response.ok) throw new Error("Could not save view settings.");
+        const group = await response.json();
+        if (currentEntityType === "group" && currentEntityData?.id === id) {
+          currentEntityData.view_access = group.view_access;
+          currentEntityData.view_layout = group.view_layout;
+          currentEntityData.view_show_title = group.view_show_title;
+          currentEntityData.view_url = group.view_url;
+        }
+      } catch (error) {
+        if (currentEntityType === "group" && currentEntityData?.id === id) viewMessage.textContent = "Could not save view settings. Try again.";
+      } finally {
+        pendingGroupViews.delete(id);
+        renderGroupViewSettings();
+      }
+    });
+
+    groupViewSettings.addEventListener("click", async function (event) {
+      if (event.target.id !== "group-view-copy" && event.target !== viewEmbed) return;
+      const embed = event.target === viewEmbed;
+      const frame = document.createElement("iframe");
+      frame.src = viewLink.href;
+      frame.title = currentEntityData.name;
+      frame.style.width = "100%";
+      frame.height = "360";
+      try {
+        await copyTextToClipboard(embed ? frame.outerHTML : viewLink.href);
+        viewMessage.textContent = embed ? "Embed code copied." : "Link copied.";
+      } catch (error) {
+        viewMessage.textContent = "Copy failed. Use the Open view link.";
+      }
+    });
+
     function renderEntityLinkState() {
+      renderGroupViewSettings();
       if (linksActionsEl) {
         linksActionsEl.hidden = !(currentEntityType === "task" && currentTaskData && currentTaskData.project_id);
       }
@@ -22537,7 +22627,7 @@
       var count = Number(target.getAttribute("data-team-member-count") || 0);
       var members = teamMembersForChip(target);
       teamHoverCardEl.innerHTML =
-        '<div class="team-hover-card-title"><i class="fa-solid fa-user-group" aria-hidden="true"></i><span>' + escapeHtml(teamName) + '</span></div>' +
+        '<div class="team-hover-card-title">' + teamAvatars.html(target.dataset.teamId) + '<span>' + escapeHtml(teamName) + '</span></div>' +
         '<div class="team-hover-card-subtitle">' + escapeHtml(String(count || members.length) + " member" + ((count || members.length) === 1 ? "" : "s")) + '</div>' +
         '<div class="team-hover-card-members">' +
           (members.length
@@ -22772,6 +22862,7 @@
       currentEntityId = entityId;
       figureComposer.sync(currentCommentsUrl());
       currentTaskId = entityType === "task" ? entityId : null;
+      renderGroupViewSettings();
       if (entityType !== "task") {
         drawer.setAttribute("data-open-task-id", "");
       }
@@ -22878,7 +22969,7 @@
         if (row.hasAttribute("data-project-direct") || row.closest("[data-tree-direct-project]")) {
           return;
         }
-        if (iconHtml) {
+        if (iconHtml && !(isSharedOut && row.hasAttribute("data-project-team"))) {
           button.insertAdjacentHTML("afterend", iconHtml);
         }
       });
@@ -22938,7 +23029,7 @@
       var seenTaskIds = Object.create(null);
 
       function considerTask(task) {
-        if (!task || !task.id || !task.assign_group_members) return;
+        if (!task || !task.id || !assignmentGroups.sources(task).length) return;
         if (normalizedProjectId && String(task.project_id || "") !== normalizedProjectId) return;
         if (normalizedGroupId && String(task.group_id || "") !== normalizedGroupId) return;
         var taskId = String(task.id);
@@ -22973,7 +23064,7 @@
       var taskMeta = typeof window.__taskMetaForAssignments === "function"
         ? window.__taskMetaForAssignments(assignment.task_id)
         : null;
-      if (taskMeta && taskMeta.assign_group_members) {
+      if (assignmentGroups.sources(taskMeta).length) {
         var currentAssignments = Array.isArray(taskMeta.assignments) ? taskMeta.assignments.slice() : [];
         if (payload.action === "deleted") {
           currentAssignments = currentAssignments.filter(function (row) { return String(row.id) !== String(assignment.id); });
@@ -23117,7 +23208,7 @@
           if (insertOptions.emailCollaborator) {
             hasEmailCollaborator = true;
           }
-          if (badgesInserted < 2) {
+          if (badgesInserted < 2 || insertOptions.group) {
             container.insertBefore(badge, assignAction || input);
           }
           badgesInserted += 1;
@@ -23140,9 +23231,11 @@
         if (taskMeta && String(taskMeta.assignee_mode || "default") === "none") {
           totalBadges += 1;
           insertBadgeHtml('<span class="badge user no-assignee-badge" data-assignee-intent="none" title="Intentionally unassigned. Click to remove."><button class="badge-icon" type="button" data-remove-assignee-intent="' + escapeHtml(String(taskId)) + '" aria-label="Remove no assignee designation"><span class="badge-initial"><i class="fa-solid fa-minus" aria-hidden="true"></i></span><span class="badge-x">×</span></button><span class="badge-label">No assignee</span></span>');
-        } else if (taskMeta && taskMeta.assign_group_members && typeof window.__renderGroupAssignmentBadge === "function") {
-          totalBadges += 1;
-          insertBadgeHtml(window.__renderGroupAssignmentBadge(taskId, taskMeta.group_assignment_members || []));
+        } else if (assignmentGroups.sources(taskMeta).length) {
+          assignmentGroups.sources(taskMeta).forEach(group => {
+            totalBadges++;
+            insertBadgeHtml(assignmentGroups.badge(taskId, group), { group: true });
+          });
           var extraAssignments = typeof window.__extraAssignmentsForGroup === "function"
             ? window.__extraAssignmentsForGroup(taskMeta, assignments || [])
             : [];
@@ -23161,7 +23254,7 @@
           });
         }
         container.classList.toggle("has-email-collaborator-assignment", hasEmailCollaborator);
-        insertOverflowBadge(Math.max(0, totalBadges - Math.min(totalBadges, 2)));
+        insertOverflowBadge(Math.max(0, totalBadges - Math.max(2, assignmentGroups.sources(taskMeta).length)));
         updated = true;
       });
       var todoItems = Array.from(scope.querySelectorAll('.todo-item[data-task-id="' + taskId + '"]'));
@@ -23481,6 +23574,7 @@
 	          status_percentage: task.status_percentage != null ? task.status_percentage : (((task.status_meta || {}).percentage_complete) || 0),
 	          status_meta: task.status_meta || {},
 	          group_id: task.group_id || "",
+	          assignment_groups: assignmentGroups.sources(task),
 	          group_name: groupNameForTaskGantt(task),
 	        };
         var replaced = false;
@@ -25063,7 +25157,7 @@
       var divisionColor = projectData ? String(projectData.division_color || projectData.color || "").trim() : "";
       if (projectData && (projectData.is_direct || projectData.is_team)) {
         divisionId = projectData.is_team ? "team" : "direct";
-        divisionColor = "#9aa6b2";
+        divisionColor = projectData.is_team ? teamAvatars.color(projectData.id) : "#9aa6b2";
       }
       if (!divisionColor) {
         divisionColor = projectNode ? projectNode.style.getPropertyValue("--division-color") : "";
@@ -25201,7 +25295,7 @@
           projectName: String(project.display_name || project.name || meta.projectName || "Project"),
           groupName: String(meta.groupName || ""),
           divisionColor: String(
-            project.is_direct || project.is_team
+            project.is_team ? teamAvatars.color(project.id) : project.is_direct
               ? "#9aa6b2"
               : (project.division_color || project.color || meta.divisionColor || "")
           ).trim() || "var(--accent)",
@@ -25310,7 +25404,7 @@
         : '<div class="todo-control todo-control-status" title="' + status + '" aria-label="Status: ' + status + '"><div data-task-status-host="' + task.id + '">' + renderTaskStatusCellHtml(task, { todo: true }) + '</div></div>';
       var assigneeControlHtml = isGithub
         ? '<div class="' + assigneeClass + '">' + renderGithubTodoAssigneesHtml(githubMeta) + '</div>'
-        : '<div class="' + assigneeClass + '"><span class="assign-action"><input class="assign-input hidden" placeholder="assignee@email" data-assign-input="task" data-target-id="' + task.id + '" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" /></span></div>';
+        : '<div class="' + assigneeClass + '"><span class="assign-action"><input class="assign-input hidden" placeholder="Name, team or email" data-assign-input="task" data-target-id="' + task.id + '" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" /></span></div>';
       var titleHtml = isGithub
         ? '<a class="github-task-link todo-item-title" href="' + escapeHtml(githubMeta.issue_url || "#") + '" target="_blank" rel="noopener">' +
             (githubMeta.item_type === "pull_request"
@@ -25635,7 +25729,7 @@
           }).join("") + '</div>';
         } else if (entry.flags.missingAssignee) {
           assigneeHtml =
-            '<span class="assign-action problem-assign-action"><input class="assign-input hidden" placeholder="assignee@email" data-assign-input="task" data-target-id="' + escapeHtml(task.id) + '" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" /><button class="assign-add-btn problem-primary-control problem-assign-add" type="button" title="Add assignee" aria-label="Add assignee"><i class="fa-solid fa-plus" aria-hidden="true"></i></button></span>' +
+            '<span class="assign-action problem-assign-action"><input class="assign-input hidden" placeholder="Name, team or email" data-assign-input="task" data-target-id="' + escapeHtml(task.id) + '" autocomplete="termin-nope-assign" autocorrect="off" autocapitalize="off" spellcheck="false" /><button class="assign-add-btn problem-primary-control problem-assign-add" type="button" title="Add assignee" aria-label="Add assignee"><i class="fa-solid fa-plus" aria-hidden="true"></i></button></span>' +
             '<button class="problem-mark-button" type="button" data-problem-no-assignee="' + escapeHtml(task.id) + '" title="Mark as not assigned"><span>Mark as not assigned</span></button>';
         } else {
           assigneeHtml = '<span class="problem-intent-value" data-problem-assignee-intent="none"><i class="fa-solid fa-minus" aria-hidden="true"></i><span>No assignee</span></span>';
@@ -26373,6 +26467,11 @@
         if (item.is_no_assignee) {
           markTaskNoAssigneeFromInput(taskSettingsAssigneeEl);
           taskSettingsAssigneeEl.value = "";
+          return;
+        }
+        if (item.team_id) {
+          taskSettingsAssigneeEl.value = "";
+          window.__changeAssignedTeam(currentTaskId, item.team_id, item.label);
           return;
         }
         if (item.is_add_all) {
@@ -27881,6 +27980,11 @@
     });
     if (taskSettingsAssignmentsEl) {
       taskSettingsAssignmentsEl.addEventListener("click", function (event) {
+        const removeTeam = event.target.closest("[data-remove-assigned-team]");
+        if (removeTeam) {
+          window.__changeAssignedTeam(currentTaskId, removeTeam.dataset.removeAssignedTeam, "", true);
+          return;
+        }
         var disableProjectAssignButton = event.target.closest("[data-disable-assign-project]");
         if (disableProjectAssignButton && currentTaskId) {
           fetch("/api/tasks/" + currentTaskId, {
@@ -28165,25 +28269,60 @@
     }
     var pollIconPickerTarget = null;
     var emojiMenuHome = emojiMenuEl && emojiMenuEl.parentNode;
-    window.__openPollResponseIconPicker = function (anchor, icons, onSelect) {
+    window.__openIconEmojiPicker = function (anchor, icons, onSelect, actions, catalog) {
       closeDiscussionEmojiMenu();
-      pollIconPickerTarget = { anchor: anchor, onSelect: onSelect };
+      pollIconPickerTarget = { anchor: anchor, onSelect: onSelect, actions: actions };
+      anchor.setAttribute("aria-expanded", "true");
       document.body.appendChild(emojiMenuEl);
       emojiMenuEl.classList.add("is-poll-icon-picker");
       var rect = anchor.getBoundingClientRect();
       emojiMenuEl.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - 300)) + "px";
       emojiMenuEl.style.top = Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - 330)) + "px";
-      openDiscussionEmojiMenu(icons.concat(emojiShortcodeOptions), "poll-icon");
-      emojiMenuEl.querySelector("button").focus();
+      const options = icons.concat(emojiShortcodeOptions);
+      openDiscussionEmojiMenu(options, "poll-icon");
+      if (!catalog) {
+        emojiMenuEl.querySelector("button").focus();
+        return;
+      }
+      const search = document.createElement("input");
+      search.type = "search";
+      search.className = "icon-picker-search";
+      search.placeholder = "Search icons and emoji";
+      search.setAttribute("aria-label", search.placeholder);
+      const normalize = text => text.toLowerCase().replace(/[-_:]+/g, " ");
+      const names = options.map(code => normalize((catalog[code.replace(/^fa-/, "")] || [code]).join(" ")));
+      search.addEventListener("input", function () {
+        const words = normalize(search.value.replace(/^fa-/i, "")).trim().split(/\s+/);
+        discussionEmojiState.options = options.filter((code, index) => words.every(word => names[index].includes(word)));
+        discussionEmojiState.activeIndex = 0;
+        renderDiscussionEmojiMenu(discussionEmojiState.options);
+        emojiMenuEl.querySelector(".icon-picker-options").scrollTop = 0;
+      });
+      emojiMenuEl.prepend(search);
+      search.focus();
     };
     if (emojiMenuEl) emojiMenuEl.addEventListener("keydown", function (event) {
       if (!pollIconPickerTarget) return;
+      if (event.target.matches(".icon-picker-search") && ["ArrowDown", "Enter"].includes(event.key)) {
+        event.preventDefault();
+        const first = emojiMenuEl.querySelector("[data-discussion-emoji]");
+        if (event.key === "Enter") first?.click();
+        else first?.focus();
+        return;
+      }
+      const footer = emojiMenuEl.querySelector(".icon-picker-footer");
+      if (footer && event.key === "Tab" && !event.shiftKey && event.target.closest(".icon-picker-options")) {
+        event.preventDefault();
+        footer.querySelector("button").focus();
+        return;
+      }
       if (event.key === "Escape") {
         event.preventDefault(); event.stopPropagation(); closeDiscussionEmojiMenu();
       } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
-        moveDiscussionEmojiSelection(event.key === "ArrowDown" ? 1 : -1);
-        emojiMenuEl.querySelector(".is-active").focus();
+        if (moveDiscussionEmojiSelection(event.key === "ArrowDown" ? 1 : -1)) {
+          emojiMenuEl.querySelector(".is-active").focus();
+        }
       }
     });
     function closeDiscussionEmojiMenu() {
@@ -28192,10 +28331,12 @@
       if (pollIconPickerTarget) {
         var anchor = pollIconPickerTarget.anchor;
         pollIconPickerTarget = null;
+        emojiMenuEl.replaceChildren();
         emojiMenuHome.appendChild(emojiMenuEl);
-        emojiMenuEl.classList.remove("is-poll-icon-picker");
+        emojiMenuEl.classList.remove("is-poll-icon-picker", "has-picker-actions");
         emojiMenuEl.style.removeProperty("left");
         emojiMenuEl.style.removeProperty("top");
+        anchor.setAttribute("aria-expanded", "false");
         if (anchor.isConnected) anchor.focus();
       }
       emojiTriggerEl.setAttribute("aria-expanded", "false");
@@ -28203,12 +28344,34 @@
     }
     function renderDiscussionEmojiMenu(options) {
       if (!emojiMenuEl) return;
-      emojiMenuEl.innerHTML = (options || []).map(function (code, index) {
+      const choices = (options || []).map(function (code, index) {
         return '<button class="discussion-emoji-option' + (index === discussionEmojiState.activeIndex ? ' is-active' : '') + '" type="button" data-discussion-emoji="' + escapeHtml(code) + '" role="menuitem">' +
           '<span class="discussion-emoji-glyph">' + (emojiShortcodeMap[code] ? escapeHtml(emojiShortcodeMap[code]) : window.TerminPollResponses.glyph({ icon: code, color: "#1f77b4" }, 0)) + '</span>' +
           '<span class="discussion-emoji-code">' + escapeHtml(code) + '</span>' +
         '</button>';
       }).join("");
+      const actions = pollIconPickerTarget?.actions;
+      if (emojiMenuEl.querySelector(".icon-picker-search") && actions) {
+        emojiMenuEl.querySelector(".icon-picker-options").innerHTML = choices || '<span class="footer-note" role="status">No matches</span>';
+        return;
+      }
+      emojiMenuEl.classList.toggle("has-picker-actions", !!actions);
+      if (!actions) {
+        emojiMenuEl.innerHTML = choices;
+        return;
+      }
+      const scrollTop = emojiMenuEl.firstElementChild?.scrollTop || 0;
+      emojiMenuEl.innerHTML = '<div class="icon-picker-options">' + choices + '</div><div class="icon-picker-footer"></div>';
+      emojiMenuEl.firstElementChild.scrollTop = scrollTop;
+      for (const action of actions) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn secondary";
+        button.setAttribute("role", "menuitem");
+        button.textContent = action.label;
+        button.onclick = () => { closeDiscussionEmojiMenu(); action.select(); };
+        emojiMenuEl.lastElementChild.append(button);
+      }
     }
     function openDiscussionEmojiMenu(options, mode) {
       if (!emojiMenuEl || !emojiTriggerEl) return;
@@ -28253,7 +28416,9 @@
       if (!emojiMenuEl || !emojiMenuEl.classList.contains("is-open") || !discussionEmojiState.options.length) return false;
       var count = discussionEmojiState.options.length;
       discussionEmojiState.activeIndex = (discussionEmojiState.activeIndex + delta + count) % count;
-      renderDiscussionEmojiMenu(discussionEmojiState.options);
+      emojiMenuEl.querySelector(".is-active")?.classList.remove("is-active");
+      const list = emojiMenuEl.querySelector(".icon-picker-options") || emojiMenuEl;
+      list.children[discussionEmojiState.activeIndex]?.classList.add("is-active");
       return true;
     }
     function insertDiscussionEmojiShortcode(code, replacementState) {
@@ -28414,7 +28579,7 @@
         closeDiscussionMentionMenu();
       }
       if (emojiMenuEl && emojiMenuEl.classList.contains("is-open")) {
-        if (event.target.closest("#discussion-emoji-menu") || event.target.closest("#discussion-emoji-trigger")) {
+        if (event.target.closest("#discussion-emoji-menu") || event.target.closest("#discussion-emoji-trigger") || event.target.closest("[data-team-icon-picker]")) {
           return;
         }
         closeDiscussionEmojiMenu();
@@ -29473,6 +29638,7 @@
       socket.on("project_updated", function (data) {
         if (!data || !data.project) return;
         var project = data.project;
+        teamAvatars.update(project.appearance);
         mergeDashboardEntity("projects", project);
         if (activeDrawerTab === "messages" && currentEntityType === "project" && String(currentEntityId || "") === String(project.id || "")) {
           refreshOpenDiscussionTimeline();
@@ -29525,6 +29691,7 @@
       socket.on("project_created", function (data) {
         if (!data || !data.project) return;
         var project = data.project;
+        teamAvatars.update(project.appearance);
         mergeDashboardEntity("projects", project);
         var canManage = !!project.can_manage;
         var isTreeView = !!document.querySelector("[data-tree-sidebar]") && !!document.querySelector("[data-tree-board]");
@@ -29602,6 +29769,12 @@
         if (!data || !data.group) return;
         var group = data.group;
         mergeDashboardEntity("groups", group);
+        if (currentEntityType === "group" && currentEntityData?.id === group.id && group.view_access
+          && (currentEntityData.view_access !== group.view_access || currentEntityData.view_layout !== group.view_layout
+              || currentEntityData.view_show_title !== group.view_show_title)
+          && !pendingGroupViews.has(group.id)) {
+          loadEntityMeta("group", group.id, group.name, currentProjectName);
+        }
         if (activeDrawerTab === "messages" && currentEntityType === "group" && String(currentEntityId || "") === String(group.id || "")) {
           refreshOpenDiscussionTimeline();
         } else if (activeDrawerTab === "messages" && currentEntityType === "project" && String(currentEntityId || "") === String(group.project_id || "")) {
@@ -32061,6 +32234,7 @@
               locked: !!task.locked,
               dependents: Array.isArray(task.dependents) ? task.dependents : [],
               github_meta: task.github_meta || null,
+              assignment_groups: assignmentGroups.sources(task),
               response_avatars_html: awaiting ? responseAvatarsHtml(task) : "",
               todo_check_html: awaiting || task.github_meta ? "" : renderTodoChecklistControl(task),
               group_id: "todo-bucket:" + bucketKey,
