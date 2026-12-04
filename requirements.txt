@@ -11,3 +11,4 @@ simple-websocket==1.0.0
 eventlet==0.36.1
 Markdown>=3.4
 pywebpush==2.0.3
+Pillow==12.3.0

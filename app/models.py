@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from sqlalchemy.orm import validates
+from sqlalchemy.orm import deferred, validates
 
 from app.extensions import db
 from app.info_utils import relative_due_reference_id
@@ -285,6 +285,13 @@ class TaskCollaboratorStatus(db.Model):
     )
 
 
+class TaskCommentFigure(db.Model):
+    __tablename__ = "task_comment_figures"
+    id = db.Column(db.Integer, primary_key=True)
+    comment_id = db.Column(db.Integer, db.ForeignKey("task_comments.id", ondelete="CASCADE"), nullable=False, index=True)
+    data = deferred(db.Column(db.LargeBinary, nullable=False))
+
+
 class TaskComment(db.Model):
     __tablename__ = "task_comments"
     id = db.Column(db.Integer, primary_key=True)
@@ -292,8 +299,17 @@ class TaskComment(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"))
     collaborator_id = db.Column(db.Integer, db.ForeignKey("collaborator_profiles.id"))
     body = db.Column(db.Text, nullable=False)
+    figures = db.relationship("TaskCommentFigure", order_by="TaskCommentFigure.id",
+                              lazy="selectin", cascade="all, delete-orphan")
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ProjectCommentFigure(db.Model):
+    __tablename__ = "project_comment_figures"
+    id = db.Column(db.Integer, primary_key=True)
+    comment_id = db.Column(db.Integer, db.ForeignKey("project_comments.id", ondelete="CASCADE"), nullable=False, index=True)
+    data = deferred(db.Column(db.LargeBinary, nullable=False))
 
 
 class ProjectComment(db.Model):
@@ -302,8 +318,17 @@ class ProjectComment(db.Model):
     project_id = db.Column(db.Integer, db.ForeignKey("projects.id"), nullable=False)
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
     body = db.Column(db.Text, nullable=False)
+    figures = db.relationship("ProjectCommentFigure", order_by="ProjectCommentFigure.id",
+                              lazy="selectin", cascade="all, delete-orphan")
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+
+class GroupCommentFigure(db.Model):
+    __tablename__ = "group_comment_figures"
+    id = db.Column(db.Integer, primary_key=True)
+    comment_id = db.Column(db.Integer, db.ForeignKey("group_comments.id", ondelete="CASCADE"), nullable=False, index=True)
+    data = deferred(db.Column(db.LargeBinary, nullable=False))
 
 
 class GroupComment(db.Model):
@@ -312,6 +337,8 @@ class GroupComment(db.Model):
     group_id = db.Column(db.Integer, db.ForeignKey("groups.id"), nullable=False)
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
     body = db.Column(db.Text, nullable=False)
+    figures = db.relationship("GroupCommentFigure", order_by="GroupCommentFigure.id",
+                              lazy="selectin", cascade="all, delete-orphan")
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
 

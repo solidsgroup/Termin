@@ -1,3 +1,6 @@
+from io import BytesIO
+from PIL import Image
+
 import gzip
 import json
 import os
@@ -40,7 +43,7 @@ from app.canvas_sync import CanvasAssignment, CanvasCourse, CanvasSyncError, app
 from app.google_drive_sync import GoogleDriveComment, GoogleDriveFile, apply_google_drive_file, fetch_google_drive_file
 from app.extensions import db, socketio
 from app.info_utils import load_info_payload, normalize_info_payload
-from app.models import Assignment, CalendarAccount, CanvasAssignmentLink, DevMailboxMessage, Division, ExternalIdentity, GoogleDriveCommentLink, GoogleDriveIntegration, Group, Project, ProjectMember, ProjectSidebarPreference, ProjectTeamShare, Task, TaskComment, TaskFollower, TaskPrerequisite, TaskUserStatus, TeamInvite, User, UserEmail
+from app.models import Assignment, CalendarAccount, CanvasAssignmentLink, CollaboratorProfile, DevMailboxMessage, Division, ExternalIdentity, GoogleDriveCommentLink, GoogleDriveIntegration, Group, Project, ProjectMember, ProjectSidebarPreference, ProjectTeamShare, Task, TaskComment, TaskFollower, TaskPrerequisite, TaskUserStatus, TeamInvite, User, UserEmail
 from app.realtime import emit_task_updated
 from app.task_status import task_status_meta
 
@@ -116,6 +119,47 @@ class DashboardRealtimeTestCase(unittest.TestCase):
         db.session.add(assignment)
         db.session.commit()
         return assignment
+
+    def test_chat_figures_follow_discussion_access_and_comment_lifetime(self):
+        with self.app.app_context():
+            owner = self.create_user("owner@example.com")
+            other = self.create_user("other@example.com")
+            project = self.create_project(owner)
+            group = Group(project_id=project.id, name="Group")
+            guest = CollaboratorProfile(email="guest@example.com", access_token="guest-token")
+            db.session.add_all([group, guest])
+            task = self.create_task(project, "Task", creator=owner)
+            self.add_assignment(task, email=guest.email)
+            owner_id, other_id = owner.id, other.id
+            portal = f"/collaborators/guest-token/tasks/{task.id}/comments"
+            discussions = [f"/api/tasks/{task.id}/comments", f"/api/projects/{project.id}/comments",
+                           f"/api/groups/{group.id}/comments", portal]
+
+        image = BytesIO()
+        Image.new("RGB", (2000, 400), "white").save(image, "PNG")
+        outsider = self.app.test_client()
+        self.login(outsider, other_id)
+        self.login(self.client, owner_id)
+        for discussion in discussions:
+            with self.subTest(discussion=discussion):
+                response = self.client.post(discussion, data={"figure": [(BytesIO(image.getvalue()), "plot.png"), (BytesIO(image.getvalue()), "plot2.png")]})
+                self.assertEqual(response.status_code, 201, response.data)
+                comment = response.get_json()["comment"]
+                self.assertEqual(comment["figure_count"], 2)
+                figure_url = f"{discussion}/{comment['id']}/figure"
+                self.assertEqual(self.client.get(figure_url + "/1").mimetype, "image/webp")
+                self.assertEqual(self.client.get(figure_url + "/2").status_code, 404)
+                response = self.client.get(figure_url)
+                self.assertEqual(response.mimetype, "image/webp")
+                self.assertEqual(Image.open(BytesIO(response.data)).size, (1600, 320))
+                if discussion == portal:
+                    self.assertEqual(outsider.get(figure_url.replace("guest-token", "invalid")).status_code, 403)
+                else:
+                    self.assertEqual(outsider.get(figure_url).status_code, 403)
+                    self.assertEqual(self.client.delete(f"{discussion}/{comment['id']}").status_code, 200)
+                    self.assertEqual(self.client.get(figure_url).status_code, 404)
+        response = self.client.post(discussions[0], data={"figure": (BytesIO(b"invalid data"), "plot.png")})
+        self.assertEqual(response.status_code, 400)
 
     def test_delete_division_detaches_legacy_project_and_preserves_tasks(self):
         with self.app.app_context():

@@ -1337,12 +1337,16 @@
     <div class="discussion-list" id="discussion-list">
       <div class="footer-note">Select a task to view discussion.</div>
     </div>
+    <script src="{{ asset_url('chat-figures.js') }}"></script>
     <div class="discussion-compose">
       <textarea id="discussion-input" placeholder="Write a comment..." autocomplete="termin-nope-discussion" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+      <ul class="chat-attachment-tray" data-figure-tray aria-label="Attached images" hidden></ul>
+      <div class="footer-note" data-comment-error role="status"></div>
       <div class="discussion-compose-actions">
         <div class="discussion-compose-tools">
+          {% include "chat_figure.html" %}
           <div class="discussion-mention-menu" id="discussion-mention-menu" role="menu" aria-label="Person mentions"></div>
-          <button class="btn secondary discussion-emoji-trigger" type="button" id="discussion-emoji-trigger" aria-haspopup="menu" aria-expanded="false" title="Insert emoji shortcode">:)</button>
+          <button class="btn secondary discussion-emoji-trigger chat-tool-button" type="button" id="discussion-emoji-trigger" aria-haspopup="menu" aria-expanded="false" title="Insert emoji shortcode">:)</button>
           <div class="discussion-emoji-menu" id="discussion-emoji-menu" role="menu" aria-label="Emoji shortcodes"></div>
         </div>
         <button class="btn secondary" type="button" id="discussion-cancel">Close</button>
@@ -14841,6 +14845,7 @@
     var listEl = document.getElementById("discussion-list");
     var inputEl = document.getElementById("discussion-input");
     var sendEl = document.getElementById("discussion-send");
+    const figureComposer = createChatComposer(inputEl, sendEl, currentCommentsUrl);
     var closeEls = [document.getElementById("discussion-close"), document.getElementById("discussion-cancel")].filter(Boolean);
     var titleEl = document.getElementById("discussion-title");
     var discussionLockToggleEl = document.getElementById("discussion-lock-toggle");
@@ -17808,11 +17813,11 @@
     function renderCommentBody(value) {
       if (!value) return "";
       if (typeof value === "object") {
-        var rendered = value.rendered_body || value.body || "";
+        var rendered = value.rendered_body;
         if (rendered) {
           return replaceEmojiShortcodesInHtml(rendered);
         }
-        value = rendered;
+        value = value.body;
       }
       return autoLinkText(value);
     }
@@ -22219,6 +22224,7 @@
       currentEntityLinks = Array.isArray(task.links) ? task.links.slice() : (task.link ? [task.link] : []);
       setDrawerEntityType("task");
       currentEntityId = taskId;
+      figureComposer.sync(currentCommentsUrl());
       currentTaskId = taskId;
       currentTaskTitle = task.title || "Task";
       currentProjectName = task.project_name || "";
@@ -22705,6 +22711,7 @@
       currentEntityLinks = [];
       setDrawerEntityType("task");
       currentEntityId = taskId;
+      figureComposer.sync(currentCommentsUrl());
       currentTaskId = taskId;
       drawer.setAttribute("data-open-task-id", String(taskId || ""));
       currentTaskTitle = taskTitle || "";
@@ -22763,6 +22770,7 @@
       if (canvasGroupSettingsStatusEl) canvasGroupSettingsStatusEl.textContent = "";
       setDrawerEntityType(entityType);
       currentEntityId = entityId;
+      figureComposer.sync(currentCommentsUrl());
       currentTaskId = entityType === "task" ? entityId : null;
       if (entityType !== "task") {
         drawer.setAttribute("data-open-task-id", "");
@@ -24278,6 +24286,8 @@
             '</div>' +
           '</div>' +
         '<div class="discussion-comment-body" data-comment-raw="' + escapeHtml(comment.body || "") + '">' + renderCommentBody(comment) + '</div>' +
+          chatFigureHtml(comment, comment.task_id ? "/api/tasks/" + comment.task_id + "/comments" :
+            comment.group_id ? "/api/groups/" + comment.group_id + "/comments" : "/api/projects/" + comment.project_id + "/comments") +
         '</div>'
       );
     }
@@ -26026,6 +26036,7 @@
     }
 
     function closeDrawer() {
+      figureComposer.reset();
       drawer.classList.remove("open");
       currentTaskId = null;
       currentEntityId = null;
@@ -27072,42 +27083,16 @@
       setDrawerTab(kind);
     }
 
+    function currentCommentsUrl() {
+      return currentEntityId ? commentBaseUrl(currentEntityType, currentEntityId) + "/comments" : null;
+    }
+
     function submitComment() {
-      var body = (inputEl.value || "").trim();
-      if (!currentEntityId || !body) return;
-      inputEl.value = "";
-      var previousCount = getDisplayedCommentCount(currentEntityType, currentEntityId);
-      setCommentCount(currentEntityType, currentEntityId, previousCount + 1);
-      sendEl.disabled = true;
-      fetch(commentBaseUrl(currentEntityType, currentEntityId) + "/comments", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body: body }),
-      })
-        .then(function (res) {
-          return res.json().catch(function () { return {}; }).then(function (data) {
-            return { ok: !!res.ok, data: data || {} };
-          });
-        })
-        .then(function (data) {
-          if (!data.ok || !data.data || !data.data.comment) {
-            setCommentCount(currentEntityType, currentEntityId, previousCount);
-            return;
-          }
-          upsertComment(data.data.comment);
-          var domCount = listEl ? listEl.querySelectorAll("[data-comment-id]").length : 0;
-          var serverCount = typeof data.data.comment_count === "number" ? data.data.comment_count : 0;
-          setCommentCount(currentEntityType, currentEntityId, Math.max(previousCount + 1, domCount, serverCount));
-          scrollDiscussionToBottom();
-        })
-        .catch(function (err) {
-          console.error("submitComment failed", err);
-          setCommentCount(currentEntityType, currentEntityId, previousCount);
-        })
-        .finally(function () {
-          sendEl.disabled = false;
-        });
+      figureComposer.submit(function (data) {
+        upsertComment(data.comment);
+        setCommentCount(currentEntityType, currentEntityId, data.comment_count);
+        scrollDiscussionToBottom();
+      });
     }
 
     window.__openDiscussion = function (taskId, taskTitle, projectName) {

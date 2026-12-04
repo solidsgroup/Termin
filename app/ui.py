@@ -10,6 +10,7 @@ from flask import abort, Blueprint, Response, current_app, redirect, render_temp
 from sqlalchemy import func, or_
 from werkzeug.security import generate_password_hash
 
+from app.chat_figures import figure_response, read_comment
 from app.volunteers import task_assignee_mode, volunteer_payload, lock_volunteer_task, confirm_volunteer
 from app.auth import login_required
 from app.calendar_sync import CalendarSyncError, ensure_task_event
@@ -55,7 +56,7 @@ from app.notification_emailer import (
     normalize_notification_email_frequency,
     send_notification_digest_email,
 )
-from app.models import CalendarFeed, CollaboratorProfile, CollaboratorTaskRead, DevMailboxMessage, DiscussionEvent, Division, EmailVerification, ExternalIdentity, GitHubIssueLink, GitHubSyncState, GroupTemplate, GroupTemplateTask, Project, ProjectSidebarPreference, Task, Invite, Assignment, User, UserEmail, Group, ProjectMember, GroupMember, TaskComment, TaskNotification, TaskPrerequisite, UserDiscussionActivity
+from app.models import CalendarFeed, CollaboratorProfile, CollaboratorTaskRead, DevMailboxMessage, DiscussionEvent, Division, EmailVerification, ExternalIdentity, GitHubIssueLink, GitHubSyncState, GroupTemplate, GroupTemplateTask, Project, ProjectSidebarPreference, Task, Invite, Assignment, User, UserEmail, Group, ProjectMember, GroupMember, TaskComment, TaskCommentFigure, TaskNotification, TaskPrerequisite, UserDiscussionActivity
 from app.models import TeamInvite, ProjectTeamShare
 from app.models import UserNotificationPreference
 from app.team_shares import accessible_project_ids_for_user, project_has_team_access
@@ -1532,6 +1533,8 @@ def _serialize_portal_comment(comment: TaskComment, users: dict[int, User], coll
         "task_id": comment.task_id,
         "user_id": comment.user_id,
         "collaborator_id": comment.collaborator_id,
+        "has_figure": bool(comment.figures),
+        "figure_count": len(comment.figures),
         "body": comment.body,
         "created_at": comment.created_at.isoformat(),
         "updated_at": comment.updated_at.isoformat(),
@@ -3770,6 +3773,15 @@ def update_collaborator_assignment(token: str, assignment_id: int):
     return redirect(url_for("ui.collaborator_portal", token=token))
 
 
+@ui_bp.get("/collaborators/<token>/tasks/<int:task_id>/comments/<int:comment_id>/figure")
+@ui_bp.get("/collaborators/<token>/tasks/<int:task_id>/comments/<int:comment_id>/figure/<int:index>")
+def collaborator_comment_figure(token, task_id, comment_id, index=0):
+    collaborator = CollaboratorProfile.query.filter_by(access_token=token).first()
+    if not collaborator or task_id not in _collaborator_task_ids(collaborator):
+        return {"error": "unauthorized"}, 403
+    return figure_response(TaskComment.query.filter_by(task_id=task_id, id=comment_id).first(), index)
+
+
 @ui_bp.get("/collaborators/<token>/tasks/<int:task_id>/comments")
 def collaborator_task_comments(token: str, task_id: int):
     collaborator = CollaboratorProfile.query.filter_by(access_token=token).first()
@@ -3792,11 +3804,11 @@ def collaborator_post_task_comment(token: str, task_id: int):
         return {"error": "invalid collaborator"}, 404
     if task_id not in _collaborator_task_ids(collaborator):
         return {"error": "unauthorized"}, 403
-    payload = request.get_json(silent=True) or {}
-    body = (payload.get("body") or "").strip()
-    if not body:
-        return {"error": "body is required"}, 400
-    comment = TaskComment(task_id=task_id, collaborator_id=collaborator.id, body=body)
+    try:
+        body, figures = read_comment(TaskCommentFigure)
+    except ValueError as error:
+        return {"error": str(error)}, 400
+    comment = TaskComment(task_id=task_id, collaborator_id=collaborator.id, body=body, figures=figures)
     db.session.add(comment)
     db.session.flush()
     task = Task.query.get(task_id)

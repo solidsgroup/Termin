@@ -663,6 +663,47 @@ test.describe('dashboard and realtime flows', () => {
     await steps.step('Refresh the page and verify the URL stays on /dashboard with the Owner greeting visible.', page);
   });
 
+  test('chat figure appears inline, survives reload and can be opened at full size', async ({ page, request }) => {
+    const state = await fetchSeedState(request);
+    await login(page, state.owner.email, state.owner.password);
+    await page.goto('/tree/project/' + state.project.id);
+    const openDiscussion = page.locator(`[data-task-row-id="${state.task.id}"] [data-open-discussion]`).first();
+    await openDiscussion.click();
+    const file = { name: 'plot.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAQCAIAAAD4YuoOAAAAHklEQVR4nGP8z0BbwERj80ctGLVg1IJRC0YtoAoAAHBbAR/iw2C0AAAAAElFTkSuQmCC', 'base64') };
+    const tray = page.getByRole('list', { name: 'Attached images' });
+    const attach = page.getByRole('button', { name: 'Attach figures' });
+    const emoji = page.locator('#discussion-emoji-trigger');
+    expect((await attach.boundingBox()).height).toBe((await emoji.boundingBox()).height);
+    const picker = page.locator('[data-figure-file]');
+    await picker.setInputFiles([file, { ...file, name: 'remove.png' }]);
+    await picker.setInputFiles({ ...file, name: 'keep.png' });
+    await expect(tray.getByRole('img')).toHaveCount(3);
+    await tray.getByRole('button', { name: 'Remove remove.png' }).click();
+    await expect(tray.getByRole('img')).toHaveCount(2);
+    await expect(tray.getByRole('img', { name: 'keep.png' })).toBeVisible();
+    await page.locator('#discussion-input').click();
+    await page.locator('#discussion-input').fill('Test plot');
+    await page.locator('#discussion-send').click();
+    const message = page.locator('#discussion-list .discussion-comment').filter({ hasText: 'Test plot' });
+    await expect(message.locator('.chat-figure img')).toHaveCount(2);
+    await expect(tray).toBeHidden();
+    await expect(message.locator('.chat-figure img').first()).toHaveJSProperty('naturalWidth', 32);
+    await page.reload();
+    await openDiscussion.click();
+    await expect(message.locator('.chat-figure img').last()).toHaveJSProperty('naturalHeight', 16);
+    const response = await page.request.get(await message.locator('.chat-figure').last().getAttribute('href'));
+    expect(response.headers()['content-type']).toBe('image/webp');
+    await page.locator('#discussion-input').evaluate((input, base64) => {
+      const data = new DataTransfer();
+      const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0));
+      data.items.add(new File([bytes], 'screenshot.png', { type: 'image/png' }));
+      input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true }));
+    }, file.buffer.toString('base64'));
+    await expect(tray.getByRole('img', { name: 'screenshot.png' })).toBeVisible();
+    await page.locator('#discussion-send').click();
+    await expect(page.locator('#discussion-list .chat-figure')).toHaveCount(3);
+  });
+
   test('deleting a division preserves its projects in Other Projects', async ({ page, request }) => {
     const state = await fetchSeedState(request);
     await login(page, state.owner.email, state.owner.password);

@@ -655,10 +655,14 @@
     <div class="discussion-list" id="collab-discussion-list">
       <div class="footer-note">Select a task to view discussion.</div>
     </div>
+    <script src="{{ asset_url('chat-figures.js') }}"></script>
     <div class="discussion-compose">
       <textarea id="collab-discussion-input" placeholder="Write a comment..." autocomplete="nope" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+      <ul class="chat-attachment-tray" data-figure-tray aria-label="Attached images" hidden></ul>
+      <div class="footer-note" data-comment-error role="status"></div>
       <div style="display: flex; justify-content: flex-end; gap: 10px;">
-        <button class="btn secondary" type="button" id="collab-discussion-cancel">Close</button>
+        {% include "chat_figure.html" %}
+          <button class="btn secondary" type="button" id="collab-discussion-cancel">Close</button>
         <button class="btn" type="button" id="collab-discussion-send">Comment</button>
       </div>
     </div>
@@ -760,7 +764,7 @@
           ? '<img src="' + escapeHtml(author.avatar_url) + '" alt="avatar" referrerpolicy="no-referrer" onerror="this.parentNode.textContent=' + JSON.stringify(name.charAt(0).toUpperCase()) + '; this.remove();" />'
           : escapeHtml(name.charAt(0).toUpperCase());
         return (
-          '<div class="discussion-comment">' +
+          '<div class="discussion-comment" data-comment-id="' + Number(comment.id) + '">' +
             '<div class="discussion-comment-header">' +
               '<div class="discussion-comment-avatar">' + avatar + '</div>' +
               '<div class="discussion-comment-meta">' +
@@ -769,8 +773,18 @@
               '</div>' +
             '</div>' +
             '<div class="discussion-comment-body" data-comment-raw="' + escapeHtml(comment.body || "") + '">' + renderCommentBody(comment) + '</div>' +
+          chatFigureHtml(comment, currentCommentsUrl(comment.task_id)) +
           '</div>'
         );
+      }
+
+      function appendComment(comment) {
+        if (listEl.querySelector('[data-comment-id="' + Number(comment.id) + '"]')) return;
+        const empty = listEl.querySelector(".footer-note");
+        if (empty) listEl.innerHTML = "";
+        listEl.insertAdjacentHTML("beforeend", renderComment(comment));
+        typesetCollabMath(listEl);
+        listEl.scrollTop = listEl.scrollHeight;
       }
 
       function typesetCollabMath(scope) {
@@ -782,6 +796,7 @@
 
       function loadComments(taskId, taskTitle, projectName) {
         currentTaskId = taskId;
+        figureComposer.sync(currentCommentsUrl());
         titleEl.textContent = taskTitle || "Discussion";
         subtitleEl.textContent = projectName ? projectName + " · Task discussion" : "Task discussion";
         listEl.innerHTML = '<div class="footer-note">Loading…</div>';
@@ -1005,22 +1020,15 @@
         });
       }
 
+      function currentCommentsUrl(taskId = currentTaskId) {
+        return taskId ? "{{ url_for('ui.collaborator_portal', token=collaborator.access_token) }}/tasks/" + taskId + "/comments" : null;
+      }
+      const figureComposer = createChatComposer(inputEl, sendEl, currentCommentsUrl);
+
       function submitComment() {
-        const body = (inputEl.value || "").trim();
-        if (!currentTaskId || !body) return;
-        sendEl.disabled = true;
-        fetch("{{ url_for('ui.collaborator_portal', token=collaborator.access_token) }}/tasks/" + currentTaskId + "/comments", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ body: body }),
-        })
-          .then((res) => res.json().catch(() => ({})))
-          .then(() => {
-            inputEl.value = "";
-          })
-          .finally(() => {
-            sendEl.disabled = false;
-          });
+        figureComposer.submit(function (data) {
+          appendComment(data.comment);
+        });
       }
 
       document.addEventListener("click", (event) => {
@@ -1188,11 +1196,7 @@
           if (!taskId) return;
           fetchTaskSnapshot(taskId).then(applyTaskSnapshot).catch(() => {});
           if (String(currentTaskId || "") === String(taskId) && data.comment) {
-            const empty = listEl.querySelector(".footer-note");
-            if (empty) listEl.innerHTML = "";
-            listEl.insertAdjacentHTML("beforeend", renderComment(data.comment));
-            typesetCollabMath(listEl);
-            listEl.scrollTop = listEl.scrollHeight;
+            appendComment(data.comment);
           }
         });
 

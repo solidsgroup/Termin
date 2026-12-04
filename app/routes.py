@@ -12,6 +12,7 @@ from sqlalchemy import or_
 from flask import Blueprint, current_app, request, send_from_directory, url_for
 
 from markdown import markdown as render_markdown
+from app.chat_figures import figure_response, read_comment
 from app.volunteers import task_assignee_mode, volunteer_payload, lock_volunteer_task, confirm_volunteer, merge_assignment_response
 from app.auth import login_required
 from app.canvas_sync import (
@@ -145,6 +146,7 @@ from app.models import (
     UserEmail,
     DiscussionEvent,
     TaskComment,
+    TaskCommentFigure,
     TaskFollower,
     TaskPrerequisite,
     TaskNotification,
@@ -155,7 +157,9 @@ from app.models import (
     GoogleDriveCommentLink,
     GoogleDriveIntegration,
     ProjectComment,
+    ProjectCommentFigure,
     GroupComment,
+    GroupCommentFigure,
     ProjectTeamShare,
     TeamInvite,
 )
@@ -2237,6 +2241,8 @@ def _serialize_task_comment(comment: TaskComment, author: User | None, collabora
         "user_id": comment.user_id,
         "collaborator_id": comment.collaborator_id,
         "body": comment.body,
+        "has_figure": bool(comment.figures),
+        "figure_count": len(comment.figures),
         "rendered_body": _render_comment_body(comment.body),
         "created_at": comment.created_at.isoformat(),
         "updated_at": comment.updated_at.isoformat(),
@@ -2257,6 +2263,8 @@ def _serialize_simple_comment(comment, author: User | None, *, project_id: int |
         "id": comment.id,
         "user_id": comment.user_id,
         "body": comment.body,
+        "has_figure": bool(comment.figures),
+        "figure_count": len(comment.figures),
         "rendered_body": _render_comment_body(comment.body),
         "created_at": comment.created_at.isoformat(),
         "updated_at": comment.updated_at.isoformat(),
@@ -3736,13 +3744,31 @@ def list_task_comments(task_id: int):
     }
 
 
+@api_bp.get("/<kind>/<int:entity_id>/comments/<int:comment_id>/figure")
+@api_bp.get("/<kind>/<int:entity_id>/comments/<int:comment_id>/figure/<int:index>")
+@login_required
+def discussion_figure(kind, entity_id, comment_id, index=0):
+    models = {"tasks": (Task, TaskComment), "projects": (Project, ProjectComment), "groups": (Group, GroupComment)}
+    if kind not in models:
+        return {"error": "unknown discussion"}, 404
+    parent_model, comment_model = models[kind]
+    parent = db.session.get(parent_model, entity_id)
+    if parent is None:
+        return {"error": "discussion not found"}, 404
+    user = current_user()
+    if kind == "tasks":
+        allowed = _can_access_task(user, parent)
+    else:
+        project_id = parent.id if kind == "projects" else parent.project_id
+        allowed = _can_access_project(user, project_id)
+    if not allowed:
+        return {"error": "unauthorized"}, 403
+    return figure_response(comment_model.query.filter_by(id=comment_id, **{kind[:-1] + "_id": entity_id}).first(), index)
+
+
 @api_bp.post("/tasks/<int:task_id>/comments")
 @login_required
 def create_task_comment(task_id: int):
-    payload = request.get_json(silent=True) or {}
-    body = (payload.get("body") or "").strip()
-    if not body:
-        return {"error": "body is required"}, 400
 
     user = current_user()
     task = Task.query.get(task_id)
@@ -3751,7 +3777,11 @@ def create_task_comment(task_id: int):
     if not _can_access_task(user, task):
         return {"error": "unauthorized"}, 403
 
-    comment = TaskComment(task_id=task.id, user_id=user.id, body=body)
+    try:
+        body, figures = read_comment(TaskCommentFigure)
+    except ValueError as error:
+        return {"error": str(error)}, 400
+    comment = TaskComment(task_id=task.id, user_id=user.id, body=body, figures=figures)
     db.session.add(comment)
     db.session.flush()
     links_changed = _merge_comment_links(task, body)
@@ -3903,10 +3933,6 @@ def list_project_comments(project_id: int):
 @api_bp.post("/projects/<int:project_id>/comments")
 @login_required
 def create_project_comment(project_id: int):
-    payload = request.get_json(silent=True) or {}
-    body = (payload.get("body") or "").strip()
-    if not body:
-        return {"error": "body is required"}, 400
 
     user = current_user()
     project = Project.query.get(project_id)
@@ -3915,7 +3941,11 @@ def create_project_comment(project_id: int):
     if not _can_access_project(user, project.id):
         return {"error": "unauthorized"}, 403
 
-    comment = ProjectComment(project_id=project.id, user_id=user.id, body=body)
+    try:
+        body, figures = read_comment(ProjectCommentFigure)
+    except ValueError as error:
+        return {"error": str(error)}, 400
+    comment = ProjectComment(project_id=project.id, user_id=user.id, body=body, figures=figures)
     db.session.add(comment)
     _merge_comment_links(project, body)
     db.session.flush()
@@ -4056,10 +4086,6 @@ def list_group_comments(group_id: int):
 @api_bp.post("/groups/<int:group_id>/comments")
 @login_required
 def create_group_comment(group_id: int):
-    payload = request.get_json(silent=True) or {}
-    body = (payload.get("body") or "").strip()
-    if not body:
-        return {"error": "body is required"}, 400
 
     user = current_user()
     group = Group.query.get(group_id)
@@ -4068,7 +4094,11 @@ def create_group_comment(group_id: int):
     if not _can_access_project(user, group.project_id):
         return {"error": "unauthorized"}, 403
 
-    comment = GroupComment(group_id=group.id, user_id=user.id, body=body)
+    try:
+        body, figures = read_comment(GroupCommentFigure)
+    except ValueError as error:
+        return {"error": str(error)}, 400
+    comment = GroupComment(group_id=group.id, user_id=user.id, body=body, figures=figures)
     db.session.add(comment)
     _merge_comment_links(group, body)
     db.session.flush()
