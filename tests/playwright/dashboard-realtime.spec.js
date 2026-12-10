@@ -4036,6 +4036,40 @@ test.describe('dashboard and realtime flows', () => {
     expect(regressedOrders).toEqual([]);
   });
 
+  test('project Gantt infers only missing bounds from task deadlines', async ({ page, request }) => {
+    const state = await fetchSeedState(request);
+    await login(page, state.owner.email, state.owner.password);
+    const team = await page.request.post('/api/teams', {data: {name: 'Undated schedule'}});
+    expect(team.ok()).toBeTruthy();
+    const {project} = await team.json();
+    await page.goto(`/tree/project/${project.id}`);
+    const board = page.locator(`[data-tree-project-board="${project.id}"]`);
+    await board.getByRole('button', {name: 'Gantt', exact: true}).click();
+    const axis = board.locator('.project-gantt-axis-track');
+    async function expectRange(start, end) {
+      await expect(axis).toHaveAttribute('data-project-start-date', start);
+      await expect(axis).toHaveAttribute('data-project-end-date', end);
+    }
+    async function setProjectDates(start, end) {
+      const response = await page.request.patch(`/api/projects/${project.id}`, {data: {start_date: start, end_date: end}});
+      expect(response.ok()).toBeTruthy();
+    }
+    await expectRange(isoDateWithOffset(-7), isoDateWithOffset(7));
+    const first = await createTask(page, {project_id: project.id, title: 'First deadline', due_at: '2030-03-10'});
+    await createTask(page, {project_id: project.id, title: 'Last deadline', due_at: '2030-04-02'});
+    await expectRange('2030-03-03', '2030-04-09');
+    await board.locator('[data-project-gantt-filter]').fill('First deadline');
+    await expectRange('2030-03-03', '2030-04-09');
+    await patchTask(page, first.id, {due_at: '2030-03-01'});
+    await expectRange('2030-02-22', '2030-04-09');
+    await setProjectDates('2030-03-05', null);
+    await expectRange('2030-03-05', '2030-04-09');
+    await setProjectDates(null, '2030-04-01');
+    await expectRange('2030-02-22', '2030-04-01');
+    await setProjectDates('2030-03-05', '2030-04-01');
+    await expectRange('2030-03-05', '2030-04-01');
+  });
+
   for (const view of ['project', 'todo']) {
     test(`${view} gantt track clicks set missing dates and preserve existing dates`, async ({ page, request }) => {
       test.setTimeout(60_000);
@@ -5085,8 +5119,8 @@ test.describe('dashboard and realtime flows', () => {
     expect(relativeDateOverflow.scrollWidth).toBeGreaterThan(relativeDateOverflow.clientWidth);
     expect(relativeDateOverflow.textOverflow).toBe('ellipsis');
 
-    const contextHandles = board.locator('[data-todo-compact-resize="context"]');
-    const dueHandles = board.locator('[data-todo-compact-resize="due"]');
+    const contextHandles = board.locator('[data-todo-compact-resize="context"]:visible');
+    const dueHandles = board.locator('[data-todo-compact-resize="due"]:visible');
     await expect(contextHandles.first()).toBeVisible();
     await expect(dueHandles.first()).toBeVisible();
     expect(await contextHandles.count()).toBeGreaterThan(1);
@@ -5482,6 +5516,96 @@ test.describe('dashboard and realtime flows', () => {
     await expect(page.locator('[data-todo-mode-option="gantt"]')).toBeEnabled();
   });
 
+  test('fresh Todo defaults persist overrides and give the task title priority over its project', async ({page, request}) => {
+    const state = await fetchSeedState(request);
+    await login(page, state.owner.email, state.owner.password, null);
+    const task = await createTask(page, {project_id: state.project.id, title: 'Draft', assignee_email: state.owner.email});
+    await page.goto('/tree');
+    await page.goto('/todo');
+    const divisions = page.locator('[data-todo-tree] .todo-tree-node[data-division-id]:not(.is-project)');
+    const expanded = divisions.locator('> .todo-tree-children:visible');
+    await expect(divisions.first()).toBeVisible();
+    await expect(expanded).toHaveCount(0);
+    const summary = page.locator('[data-todo-assignee-summary]');
+    await expect(summary).toHaveText('Just me');
+    await expect(page.locator('[data-todo-assignee]:checked')).toHaveCount(1);
+    const completed = page.locator('[data-todo-show-completed-master]');
+    await expect(completed).not.toBeChecked();
+    const title = page.locator(`[data-todo-gantt-task="${task.id}"] .project-gantt-task-title`);
+    await expect(title).toBeVisible();
+    const label = title.locator('.todo-gantt-project-name');
+    await expect(label).toHaveText('Realtime Project');
+    for (const [width, fits] of [[220, true], [65, false], [220, true]]) {
+      await title.evaluate((button, width) => { button.style.flex = '0 0 ' + width + 'px'; }, width);
+      expect(await label.evaluate(el => el.getBoundingClientRect().bottom <= el.parentNode.getBoundingClientRect().bottom + 1)).toBe(fits);
+      expect(await title.locator('.gantt-task-name').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    }
+    await divisions.first().locator('[data-toggle-division]').first().click();
+    await completed.check();
+    await page.locator('[data-todo-assignee-trigger]').click();
+    await page.locator('[data-todo-assignees-all]').click();
+    await page.reload();
+    await expect(summary).toHaveText('All assignees');
+    await expect(completed).toBeChecked();
+    await expect(expanded).toHaveCount(1);
+  });
+
+  test('tree and drawer assignment warn before adding someone outside the project', async ({page, request}) => {
+    const state = await fetchSeedState(request);
+    await login(page, state.owner.email, state.owner.password);
+    const workspace = (await (await page.request.post('/api/teams', {data: {name: 'Review workspace'}})).json()).project;
+    const task = await createTask(page, {project_id: workspace.id, title: 'Review a draft'});
+    await page.goto('/tree/project/' + workspace.id);
+    await waitForTreeProjectReady(page, workspace.id, task.id);
+    const row = page.locator(`[data-task-row-id="${task.id}"]:visible`).first();
+    const menu = page.locator('.assign-suggest:visible');
+    const member = menu.locator('button').filter({has: page.locator('.assign-suggest-label', {hasText: /^Member$/})});
+    await row.locator('.assign-add-btn:visible').first().click();
+    await expect(menu).toContainText('Project members');
+    await expect(member).toHaveCount(0);
+    await row.locator('[data-assign-input="task"]').fill('Memb');
+    await expect(member).toContainText('Requires project access');
+    await member.click();
+    await page.locator('dialog[open] [data-dialog-cancel]').click();
+    const members = async () => (await (await page.request.get(`/api/projects/${workspace.id}/members`)).json()).members;
+    expect((await members()).some(user => user.id === state.member.id)).toBe(false);
+    await row.locator('[data-open-settings]').first().click();
+    const input = page.locator('#task-settings-assignee');
+    await input.click();
+    await input.fill('Memb');
+    await expect(member).toHaveClass(/requires-project-share/);
+    await member.click();
+    await page.getByRole('button', {name: 'Add member', exact: true}).click();
+    await expect.poll(async () => (await members()).some(user => user.id === state.member.id)).toBe(true);
+    await expect(page.locator('#task-settings-assignments [data-remove-assignment]')).toHaveCount(1);
+  });
+
+  test('quick assignment searches outside project access and asks before sharing a team', async ({page, request}) => {
+    const state = await fetchSeedState(request);
+    await login(page, state.owner.email, state.owner.password);
+    const team = (await (await page.request.post('/api/teams', {data: {name: 'Guest Reviewers', member_ids: [state.member.id]}})).json()).project;
+    await page.goto('/todo');
+    await page.locator('#dashboard-quick-task-fab').click();
+    await page.locator('#quick-task-project-trigger').click();
+    await page.locator(`[data-quick-task-select-project="${state.project.id}"]`).click();
+    await page.locator('#quick-task-assignee-trigger').click();
+    const option = page.locator(`[data-quick-task-assignee-option="team:${team.id}"]`);
+    await expect(option).toHaveCount(0);
+    await page.locator('#quick-task-assignee-search').fill('Guest Rev');
+    await expect(option).toContainText('Requires project access');
+    await expect(option).toHaveClass(/requires-project-share/);
+    await option.click();
+    await page.locator('#quick-task-title').fill('Team review');
+    await page.locator('#quick-task-submit').click();
+    await page.locator('dialog[open] [data-dialog-cancel]').click();
+    const roster = async () => (await (await page.request.get(`/api/projects/${state.project.id}/members?assignment_teams=1`)).json()).teams;
+    expect(await roster()).toEqual([]);
+    await page.locator('#quick-task-submit').click();
+    await page.getByRole('button', {name: 'Share and assign'}).click();
+    await expect(page.locator('#quick-task-modal')).toBeHidden();
+    expect((await roster()).map(t => t.id)).toEqual([team.id]);
+  });
+
   test('todo gantt quick add inserts tasks by due date within the section', async ({ page, request }) => {
     const state = await fetchSeedState(request);
     const earlierDue = isoDateWithOffset(180);
@@ -5621,7 +5745,7 @@ test.describe('dashboard and realtime flows', () => {
 
     await page.locator('.view-switcher [data-dashboard-view-target="todo"]').click();
     await page.waitForURL(/\/todo/);
-    await expect(page.locator('.todo-board[data-todo-client-board="1"] .todo-item').first()).toBeVisible();
+    await expect(page.locator(`.todo-board .todo-item[data-task-id="${state.task.id}"]`)).toBeVisible();
 
     const treeSwitchStartedAt = Date.now();
     await page.locator('.view-switcher [data-dashboard-view-target="tree"]').click();
@@ -6198,9 +6322,11 @@ test.describe('dashboard and realtime flows', () => {
       title: 'Overlapping teams', assignee_email: state.owner.email});
     await page.goto('about:blank');
     const teams = [];
+    const colors = new Map();
     for (const name of ['Current Students', 'Lab team']) {
       const created = await page.request.post('/api/teams', {data: {name, member_ids: [state.member.id]}});
-      const id = (await created.json()).project.id;
+      const {id, appearance} = (await created.json()).project;
+      colors.set(id, appearance.color);
       teams.push(id);
       expect((await page.request.post('/api/projects/' + state.project.id + '/teams', {data: {team_id: id}})).ok()).toBeTruthy();
     }
@@ -6222,6 +6348,12 @@ test.describe('dashboard and realtime flows', () => {
     await expect(page.locator('.discussion-assignment-group .discussion-assignment-user')).toHaveCount(4);
     await expect(page.locator('#task-settings-assignments [data-remove-assignment]')).toHaveCount(1);
     await page.locator('#discussion-close').click();
+    for (const [id, color] of colors) {
+      const rgb = 'rgb(' + color.slice(1).match(/../g).map(byte => parseInt(byte, 16)).join(', ') + ')';
+      const teamBadge = row.locator('[data-group-assignment-badge]').filter({has: page.locator(`termin-team-avatar[data-team="${id}"]`)});
+      await expect(teamBadge).toHaveCSS('border-top-color', rgb);
+      await expect(teamBadge.locator('termin-team-avatar')).toHaveCSS('border-top-color', rgb);
+    }
     const badge = row.locator('[data-roster]').first();
     const shape = await badge.evaluate(el => {
       const style = getComputedStyle(el);
@@ -6282,6 +6414,11 @@ test.describe('dashboard and realtime flows', () => {
     const assignmentCell = page.locator(`[data-task-row-id="${task.id}"] .assignments`).first();
     await expect(assignmentCell.locator('[data-group-assignment-badge]')).toHaveCount(1);
     await expect(assignmentCell).toContainText('Project');
+    const accent = await assignmentCell.evaluate(el =>
+      getComputedStyle(el.closest('[data-tree-project-board]')).getPropertyValue('--project-color').trim());
+    const rgb = 'rgb(' + accent.slice(1).match(/../g).map(byte => parseInt(byte, 16)).join(', ') + ')';
+    await expect(assignmentCell.locator('[data-group-assignment-badge]')).toHaveCSS('border-top-color', rgb);
+    await expect(assignmentCell.locator('[data-roster]')).toHaveCSS('border-top-color', rgb);
     await expect(assignmentCell.locator('[data-assignment-id]')).toHaveCount(1);
     await expect(assignmentCell).not.toContainText('Member');
     await focusTreeTask(page, task.id, 'Tree project assignment badge after refresh', [

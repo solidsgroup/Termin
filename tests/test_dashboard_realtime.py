@@ -1886,6 +1886,38 @@ class DashboardRealtimeTestCase(unittest.TestCase):
         self.login(self.client, third_id)
         self.assertEqual(self.client.get(image_url).status_code, 404)
 
+    def test_assignee_search_distinguishes_project_access_before_creating_task(self):
+        with self.app.app_context():
+            owner = self.create_user("owner@example.com")
+            inherited = self.create_user("inherited@example.com")
+            outside = self.create_user("outside@example.com")
+            project = self.create_project(owner)
+            shared = self.create_project(inherited, "Lab members", is_team=True)
+            other = self.create_project(owner, "Lab visitors", is_team=True)
+            db.session.add(ProjectTeamShare(project_id=project.id, team_project_id=shared.id))
+            db.session.commit()
+            project_id, owner_id, outside_id = project.id, owner.id, outside.id
+            shared_id, other_id = shared.id, other.id
+        self.login(self.client, owner_id)
+        url = f"/api/assignees?project_id={project_id}"
+        initial = self.client.get(url).json["results"]
+        self.assertEqual({row["email"] for row in initial if row["type"] == "user"},
+                         {"owner@example.com", "inherited@example.com"})
+        self.assertEqual([row["team_id"] for row in initial if row["type"] == "team"], [shared_id])
+        self.assertFalse(any(row["requires_project_share"] for row in initial))
+        teams = self.client.get(url + "&q=lab").json["results"]
+        self.assertEqual({row["team_id"]: row["requires_project_share"] for row in teams},
+                         {shared_id: False, other_id: True})
+        person = self.client.get(url + "&q=outsid").json["results"][0]
+        self.assertEqual(person["id"], outside_id)
+        self.assertTrue(person["requires_project_share"])
+        payload = {"project_id": project_id, "title": "Pending consent", "assignee_email": person["email"]}
+        self.assertTrue(self.client.post("/api/tasks", json=payload).json["requires_project_member"])
+        with self.app.app_context():
+            self.assertEqual(Task.query.filter_by(project_id=project_id).count(), 0)
+        self.login(self.client, outside_id)
+        self.assertEqual(self.client.get(url).status_code, 403)
+
     def test_team_assignment_sources_follow_membership_and_preserve_direct_assignments(self):
         with self.app.app_context():
             owner = self.create_user("owner@example.com")
@@ -1895,7 +1927,7 @@ class DashboardRealtimeTestCase(unittest.TestCase):
             owner_id, member_id, project_id, team_id = owner.id, member.id, project.id, team.id
         self.login(self.client, owner_id)
         create_payload = {"project_id": project_id, "title": "Review figures", "assign_team_id": team_id}
-        self.assertEqual(self.client.post("/api/tasks", json=create_payload).status_code, 400)
+        self.assertTrue(self.client.post("/api/tasks", json=create_payload).json["share_required"])
         self.client.post(f"/api/projects/{project_id}/teams", json={"team_id": team_id})
         created = self.client.post("/api/tasks", json=create_payload)
         self.assertEqual(created.status_code, 201)

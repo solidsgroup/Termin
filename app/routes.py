@@ -2924,7 +2924,11 @@ def create_task():
         if team_id is not None:
             assigned_team = available_project_teams(project.id).filter(Project.id == team_id).first()
             if not assigned_team:
-                return {"error": "Share the project with this team before assigning it."}, 400
+                team = Project.query.filter_by(id=team_id, is_team=True).first()
+                if not team or not _can_access_project(user, team.id) or not _can_manage_project(user, project.id):
+                    return {"error": "A project manager must share this project with the team first."}, 403
+                return {"share_required": True, "project_id": project.id, "project_name": project.name,
+                        "team_id": team.id, "team_name": team.name}, 200
 
     task = Task(
         project_id=project.id,
@@ -2976,6 +2980,12 @@ def create_task():
     ok, error = _set_task_poll(task, normalized_poll)
     if not ok:
         return {"error": error}, 409
+    if assignee_email:
+        email = assignee_email.strip().lower()
+        account_user = find_user_by_email(email)
+        project_share_required = _assignment_requires_project_share_payload(project, account_user)
+        if project_share_required:
+            return project_share_required, 200
     db.session.add(task)
     if assign_project or assigned_team:
         task.assign_group_members = assign_project
@@ -2986,11 +2996,6 @@ def create_task():
     db.session.commit()
     assignment_payload = None
     if assignee_email:
-        email = assignee_email.strip().lower()
-        account_user = find_user_by_email(email)
-        project_share_required = _assignment_requires_project_share_payload(project, account_user)
-        if project_share_required:
-            return project_share_required, 200
         existing_assignment = _existing_assignment_for_target(
             task_id=task.id,
             account_user_id=account_user.id if account_user else None,
@@ -7323,24 +7328,16 @@ def list_assignees():
     q = (request.args.get("q") or "").strip().lower()
     limit = 100
 
-    # Limit scope to projects the user owns or tasks they are assigned to
-    owned_project_ids = [p.id for p in Project.query.filter_by(owner_id=user.id).all()]
-    member_project_ids = [
-        m.project_id for m in ProjectMember.query.filter_by(user_id=user.id).all()
-    ]
-    base_project_ids = list(set(owned_project_ids + member_project_ids))
-    owned_task_ids = (
-        [t.id for t in Task.query.filter(Task.project_id.in_(base_project_ids)).all()]
-        if base_project_ids
-        else []
-    )
-    assigned_task_ids = [
-        a.task_id for a in Assignment.query.filter_by(user_id=user.id).filter(Assignment.task_id.isnot(None)).all()
-    ]
-    task_ids = list(set(owned_task_ids + assigned_task_ids))
+    project_id = request.args.get("project_id", type=int)
+    if "project_id" in request.args and (not project_id or not _can_access_project(user, project_id)):
+        return {"error": "Project unavailable"}, 403
+    member_ids = project_access_user_ids(project_id) if project_id else set()
 
     # Users by email/display_name
-    if q:
+    if project_id:
+        candidates = users_matching_identity(q) if q else User.query.filter(User.id.in_(member_ids))
+        users = candidates.order_by(User.id.in_(member_ids).desc(), User.display_name, User.email).limit(limit).all()
+    elif q:
         users = search_users_by_identity(q, limit=limit)
     else:
         users = (
@@ -7350,50 +7347,59 @@ def list_assignees():
             .all()
         )
 
-    # Prior emails from assignments/invites within scope
-    emails = set()
-    if task_ids:
-        for row in Assignment.query.filter(Assignment.task_id.in_(task_ids)).all():
-            if row.email:
-                emails.add(row.email)
-    if task_ids:
-        invite_rows = Invite.query.filter(Invite.task_id.in_(task_ids)).all()
-        for row in invite_rows:
-            if row.email:
-                emails.add(row.email)
-
-    filtered_emails = [e for e in emails if not q or q in e.lower()]
-    filtered_emails.sort()
-
-    # Count accepts per email
+    filtered_emails = []
     accept_counts = {}
-    if task_ids:
-        invite_rows = Invite.query.filter(
-            Invite.task_id.in_(task_ids),
-            Invite.status == "accepted",
-        ).all()
-        for row in invite_rows:
-            accept_counts[row.email] = accept_counts.get(row.email, 0) + 1
+    if q or not project_id:
+        # Historical email suggestions are limited to the requester's own work.
+        owned = db.select(Project.id).where(Project.owner_id == user.id)
+        memberships = db.select(ProjectMember.project_id).where(ProjectMember.user_id == user.id)
+        assigned = db.select(Assignment.task_id).where(Assignment.user_id == user.id)
+        tasks = db.select(Task.id).where(or_(Task.project_id.in_(owned), Task.project_id.in_(memberships),
+                                             Task.id.in_(assigned)))
+        addresses = db.select(Assignment.email).where(Assignment.task_id.in_(tasks)).union(
+            db.select(Invite.email).where(Invite.task_id.in_(tasks))).subquery()
+        email = addresses.c.email
+        history = db.select(email).where(email.isnot(None), email != "")
+        if q:
+            history = history.where(email.icontains(q, autoescape=True))
+        if project_id:
+            history = history.where(~email.in_(db.select(User.email)), ~email.in_(db.select(UserEmail.email)))
+        filtered_emails = db.session.scalars(history.order_by(email).limit(limit)).all()
+        result_emails = [u.email for u in users] + filtered_emails
+        counts = db.select(Invite.email, db.func.count()).where(
+            Invite.task_id.in_(tasks), Invite.status == "accepted", Invite.email.in_(result_emails)
+        ).group_by(Invite.email)
+        accept_counts = dict(db.session.execute(counts).all())
 
     results = []
     for u in users:
-        results.append(
-            {
-                "type": "user",
-                "id": u.id,
-                "email": u.email,
-                "display_name": u.display_name,
-                "avatar_url": u.avatar_url,
-                "accepted_count": accept_counts.get(u.email, 0),
-            }
-        )
-    for e in filtered_emails[:limit]:
-        results.append(
-            {
-                "type": "email",
-                "email": e,
-                "accepted_count": accept_counts.get(e, 0),
-            }
-        )
+        item = {
+            "type": "user", "id": u.id, "email": u.email, "display_name": u.display_name,
+            "avatar_url": u.avatar_url, "accepted_count": accept_counts.get(u.email, 0),
+        }
+        if project_id:
+            item["requires_project_share"] = u.id not in member_ids
+        results.append(item)
+    for email in filtered_emails:
+        results.append({"type": "email", "email": email, "accepted_count": accept_counts.get(email, 0)})
+
+    if project_id:
+        shared = available_project_teams(project_id)
+        shared_ids = {team_id for (team_id,) in shared.with_entities(Project.id)}
+        teams = shared
+        if q:
+            visible_ids = shared_ids.union(accessible_project_ids_for_user(user.id))
+            teams = Project.query.filter(Project.is_team.is_(True), Project.id.in_(visible_ids),
+                                         Project.name.icontains(q, autoescape=True))
+        for team in teams.order_by(Project.name).limit(limit):
+            results.append({"type": "team", "team_id": team.id, "label": team.name,
+                            "appearance": team_appearance(team), "meta_label": "Team",
+                            "requires_project_share": team.id not in shared_ids})
+
+        for item in results:
+            if item.get("requires_project_share"):
+                item["meta_label"] = "Requires project access"
+            elif item["type"] == "email":
+                item["meta_label"] = "Email collaborator"
 
     return {"results": results}

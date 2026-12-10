@@ -5110,6 +5110,14 @@ termin-team-avatar img, .team-avatar-preview img { width: 100%; height: 100%; ob
 .team-avatar-preview { width: 26px; height: 26px; font-size: 14px; }
 #team-appearance-editor [hidden], #team-appearance-editor[hidden] { display: none; }
 
+.tree-project-board .badge-group-assignment {
+  --assignment-color: var(--team-color, var(--project-color, var(--accent)));
+  border-color: var(--assignment-color);
+}
+.tree-project-board .badge-group-assignment:has(termin-team-avatar.is-borderless) {
+  --assignment-color: transparent;
+}
+
 .table .assignments .badge.user.badge-group-assignment,
 .todo-assignments .badge.user.badge-group-assignment {
   border-radius: 4px;
@@ -5237,3 +5245,36 @@ termin-team-avatar.is-borderless, .team-avatar-preview.is-borderless { border: 0
 :is(#group-view-settings, #team-appearance-editor) input[role=switch]:checked::before { margin-left: auto; background: var(--accent); }
 :is(#group-view-settings, #team-appearance-editor) input[role=switch]:disabled { opacity: 0.5; cursor: default; }
 #group-view-settings [hidden] { display: none; }
+
+/* A project label that wraps falls outside the single visible title line. */
+.todo-gantt-row .project-gantt-task-title:has(.todo-gantt-project-name) {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  column-gap: .45em;
+  line-height: 1.4;
+  height: 1.4em;
+}
+.todo-gantt-row .gantt-task-name {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.todo-gantt-project-name {
+  flex: none;
+  color: var(--muted);
+  font-size: .9em;
+  font-weight: 400;
+  line-height: 1.5556;
+}
+todo-response-avatars > .todo-gantt-project-name {
+  position: absolute;
+  inset-inline-start: 0;
+  visibility: hidden;
+  white-space: nowrap;
+  font-size: 11.7px;
+}
+.requires-project-share { --share-warning: #edc86e; }
+body[data-theme="light"] .requires-project-share { --share-warning: #805800; }
+button.requires-project-share :is(.assign-suggest-label, .assign-meta, .quick-task-assignee-option-title, .quick-task-assignee-option-meta) { color: var(--share-warning); }

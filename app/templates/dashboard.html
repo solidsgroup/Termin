@@ -467,13 +467,13 @@
         {% for division in divisions %}
           {% set division_projects = projects_by_division.get(division.id, []) %}
           {% if division_projects %}
-            <div class="todo-tree-node" data-division-id="{{ division.id }}" style="--division-color: {{ division_color_map.get(division.id, '#4cc9f0') }};">
+            <div class="todo-tree-node is-collapsed" data-division-id="{{ division.id }}" style="--division-color: {{ division_color_map.get(division.id, '#4cc9f0') }};">
               <div class="todo-tree-row">
                 <label class="todo-tree-label-row">
                   <input type="checkbox" class="todo-tree-checkbox" data-todo-division="{{ division.id }}" checked />
                   <span class="todo-tree-label" style="color: {{ division_color_map.get(division.id, '#4cc9f0') }};">{{ division.name }}</span>
                   <button class="todo-tree-only-btn" type="button" data-todo-only="division" data-todo-only-id="{{ division.id }}" aria-label="Show only {{ division.name }}">only</button>
-                  <button class="todo-tree-toggle" type="button" data-toggle-division="{{ division.id }}" aria-label="Toggle division">▾</button>
+                  <button class="todo-tree-toggle" type="button" data-toggle-division="{{ division.id }}" aria-label="Toggle division">▸</button>
                 </label>
               </div>
               <div class="todo-tree-children">
@@ -507,13 +507,13 @@
           {% endif %}
         {% endfor %}
         {% if unassigned_projects|rejectattr('is_direct')|list %}
-          <div class="todo-tree-node" data-division-id="none" style="--division-color: #2a3442;">
+          <div class="todo-tree-node is-collapsed" data-division-id="none" style="--division-color: #2a3442;">
             <div class="todo-tree-row">
               <label class="todo-tree-label-row">
                 <input type="checkbox" class="todo-tree-checkbox" data-todo-division="none" checked />
                 <span class="todo-tree-label">Other Projects</span>
                 <button class="todo-tree-only-btn" type="button" data-todo-only="division" data-todo-only-id="none" aria-label="Show only Other Projects">only</button>
-                <button class="todo-tree-toggle" type="button" data-toggle-division="none" aria-label="Toggle division">▾</button>
+                <button class="todo-tree-toggle" type="button" data-toggle-division="none" aria-label="Toggle division">▸</button>
               </label>
             </div>
             <div class="todo-tree-children">
@@ -546,13 +546,13 @@
           </div>
         {% endif %}
         {% if team_projects %}
-          <div class="todo-tree-node" data-division-id="team" style="--division-color: #9aa6b2;">
+          <div class="todo-tree-node is-collapsed" data-division-id="team" style="--division-color: #9aa6b2;">
             <div class="todo-tree-row">
               <label class="todo-tree-label-row">
                 <input type="checkbox" class="todo-tree-checkbox" data-todo-division="team" checked />
                 <span class="todo-tree-label">Teams</span>
                 <button class="todo-tree-only-btn" type="button" data-todo-only="division" data-todo-only-id="team" aria-label="Show only Teams">only</button>
-                <button class="todo-tree-toggle" type="button" data-toggle-division="team" aria-label="Toggle teams">▾</button>
+                <button class="todo-tree-toggle" type="button" data-toggle-division="team" aria-label="Toggle teams">▸</button>
               </label>
             </div>
             <div class="todo-tree-children">
@@ -572,13 +572,13 @@
           </div>
         {% endif %}
         {% if direct_projects %}
-          <div class="todo-tree-node" data-division-id="direct" style="--division-color: #9aa6b2;">
+          <div class="todo-tree-node is-collapsed" data-division-id="direct" style="--division-color: #9aa6b2;">
             <div class="todo-tree-row">
               <label class="todo-tree-label-row">
                 <input type="checkbox" class="todo-tree-checkbox" data-todo-division="direct" checked />
                 <span class="todo-tree-label">Direct Projects</span>
                 <button class="todo-tree-only-btn" type="button" data-todo-only="division" data-todo-only-id="direct" aria-label="Show only Direct Projects">only</button>
-                <button class="todo-tree-toggle" type="button" data-toggle-division="direct" aria-label="Toggle direct projects">▾</button>
+                <button class="todo-tree-toggle" type="button" data-toggle-division="direct" aria-label="Toggle direct projects">▸</button>
               </label>
             </div>
             <div class="todo-tree-children">
@@ -605,26 +605,26 @@
           <div class="todo-tree-node" data-todo-completed-node>
             <div class="todo-tree-row">
               <label class="todo-tree-label-row">
-                <input type="checkbox" class="todo-tree-checkbox" data-todo-show-completed-master {% if show_completed %}checked{% endif %} />
+                <input type="checkbox" class="todo-tree-checkbox" data-todo-show-completed-master />
                 <span class="todo-tree-label">Show completed</span>
                 <button class="todo-tree-toggle" type="button" data-toggle-completed="root" aria-label="Toggle completed filters">▾</button>
               </label>
             </div>
             <div class="todo-tree-children todo-tree-completed-options">
               <label class="todo-tree-row todo-tree-group-row">
-                <input type="checkbox" class="todo-tree-checkbox" data-todo-show-completed-window="past" {% if show_completed %}checked{% endif %} />
+                <input type="checkbox" class="todo-tree-checkbox" data-todo-show-completed-window="past" />
                 <span class="todo-tree-label">Past</span>
               </label>
               <label class="todo-tree-row todo-tree-group-row">
-                <input type="checkbox" class="todo-tree-checkbox" data-todo-show-completed-window="asap" {% if show_completed %}checked{% endif %} />
+                <input type="checkbox" class="todo-tree-checkbox" data-todo-show-completed-window="asap" />
                 <span class="todo-tree-label">ASAP</span>
               </label>
               <label class="todo-tree-row todo-tree-group-row">
-                <input type="checkbox" class="todo-tree-checkbox" data-todo-show-completed-window="today" {% if show_completed %}checked{% endif %} />
+                <input type="checkbox" class="todo-tree-checkbox" data-todo-show-completed-window="today" />
                 <span class="todo-tree-label">Today</span>
               </label>
               <label class="todo-tree-row todo-tree-group-row">
-                <input type="checkbox" class="todo-tree-checkbox" data-todo-show-completed-window="future" {% if show_completed %}checked{% endif %} />
+                <input type="checkbox" class="todo-tree-checkbox" data-todo-show-completed-window="future" />
                 <span class="todo-tree-label">Future</span>
               </label>
             </div>
@@ -637,7 +637,7 @@
         </div>
         <div class="todo-assignee-dropdown" data-todo-assignee-dropdown>
           <button class="todo-assignee-trigger" type="button" data-todo-assignee-trigger aria-expanded="false">
-            <span data-todo-assignee-summary>All assignees</span>
+            <span data-todo-assignee-summary>Just me</span>
             <span class="todo-assignee-caret" aria-hidden="true">▾</span>
           </button>
           <div class="todo-assignee-menu" data-todo-assignee-menu hidden>
@@ -648,13 +648,13 @@
             </div>
             <div class="todo-assignee-list" data-todo-assignee-list>
               <label class="todo-assignee-row" data-todo-assignee-row="__unassigned__">
-                <input type="checkbox" class="todo-tree-checkbox" data-todo-assignee="__unassigned__" checked />
+                <input type="checkbox" class="todo-tree-checkbox" data-todo-assignee="__unassigned__" />
                 <span class="todo-assignee-avatar">?</span>
                 <span class="todo-tree-label">Unassigned</span>
               </label>
               {% for option in todo_assignee_options %}
                 <label class="todo-assignee-row" data-todo-assignee-row="{{ option.key }}">
-                  <input type="checkbox" class="todo-tree-checkbox" data-todo-assignee="{{ option.key }}" checked />
+                  <input type="checkbox" class="todo-tree-checkbox" data-todo-assignee="{{ option.key }}" {% if option.key == "user:" ~ user.id %}checked{% endif %} />
                   {% if option.avatar_url %}
                     <span class="todo-assignee-avatar has-photo">
                       <img src="{{ option.avatar_url }}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.parentNode.classList.remove('has-photo'); this.remove();" />
@@ -3716,15 +3716,13 @@
           return fields.join(" ").toLowerCase().indexOf(filterValue) !== -1;
         }
 
-        function buildProjectGanttToolbarHtml(projectId, ganttEnabled, markUnits) {
-          if (!ganttEnabled) return "";
-          var units = markUnits || { major: "month", minor: "week" };
+        function buildProjectGanttToolbarHtml(projectId) {
           return '<div class="project-gantt-toolbar" data-project-gantt-controls="' + String(projectId) + '">' +
-            '<label class="project-gantt-mark-control"><span class="project-gantt-mark-label">Major</span><select data-project-gantt-major="' + String(projectId) + '">' + buildProjectGanttMarkOptionsHtml(units.major, false) + '</select></label>' +
-            buildProjectGanttDayMaskHtml(projectId, "major", units.majorDays, String(units.major || "") === "day") +
-            '<label class="project-gantt-mark-control"><span class="project-gantt-mark-label">Minor</span><select data-project-gantt-minor="' + String(projectId) + '">' + buildProjectGanttMarkOptionsHtml(units.minor, true) + '</select></label>' +
-            buildProjectGanttDayMaskHtml(projectId, "minor", units.minorDays, String(units.minor || "") === "day") +
-            buildProjectGanttRangesHtml(projectId, units.ranges) +
+            '<label class="project-gantt-mark-control"><span class="project-gantt-mark-label">Major</span><select data-project-gantt-major="' + String(projectId) + '">' + buildProjectGanttMarkOptionsHtml("", false) + '</select></label>' +
+            buildProjectGanttDayMaskHtml(projectId, "major", [], false) +
+            '<label class="project-gantt-mark-control"><span class="project-gantt-mark-label">Minor</span><select data-project-gantt-minor="' + String(projectId) + '">' + buildProjectGanttMarkOptionsHtml("", true) + '</select></label>' +
+            buildProjectGanttDayMaskHtml(projectId, "minor", [], false) +
+            buildProjectGanttRangesHtml(projectId) +
             '<label class="project-gantt-filter-control" aria-label="Filter Gantt tasks"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input type="search" data-project-gantt-filter="' + String(projectId) + '" placeholder="Filter tasks" autocomplete="off" /></label>' +
             '<button class="project-gantt-export-btn" type="button" data-project-gantt-export="' + String(projectId) + '">Copy Latex</button>' +
           '</div>';
@@ -3777,10 +3775,6 @@
             ? '<span class="shared-with-me-icon is-sharing-out" title="Sharing with others" aria-label="Sharing with others"><i class="fa-solid fa-user-group" aria-hidden="true"></i></span>'
             : '';
         var projectDescriptionHtml = String(project.rendered_description || "").trim();
-	        var ganttEnabled = !!(project.start_date && project.end_date);
-          var initialGanttMarkUnits = ganttEnabled
-            ? projectGanttMarkUnits(String(project.id), new Date(String(project.start_date).slice(0, 10) + "T00:00:00"), new Date(String(project.end_date).slice(0, 10) + "T00:00:00"), project.gantt_ranges || [])
-            : null;
 	        var board = document.createElement("div");
 	        var projectColor = resolveProjectColor(project);
           var canAddGroups = !!canManage && String(project.id) !== String({{ github_project_id|default(none)|tojson }} || "");
@@ -3813,9 +3807,7 @@
               : '') +
             '<div class="project-board-mode-tabs" data-project-mode-tabs="' + String(project.id) + '">' +
               '<button class="project-board-mode-tab is-active" type="button" data-project-mode-button="tasks" data-project-id="' + String(project.id) + '" onclick="return window.__setProjectBoardMode && window.__setProjectBoardMode(this);">Tasks</button>' +
-              (ganttEnabled
-                ? '<button class="project-board-mode-tab" type="button" data-project-mode-button="gantt" data-project-id="' + String(project.id) + '" onclick="return window.__setProjectBoardMode && window.__setProjectBoardMode(this);">Gantt</button>'
-                : '') +
+              '<button class="project-board-mode-tab" type="button" data-project-mode-button="gantt" data-project-id="' + String(project.id) + '" onclick="return window.__setProjectBoardMode && window.__setProjectBoardMode(this);">Gantt</button>' +
             '</div>' +
           '</div>' +
           '<div class="project-board-mode-panel is-active" data-project-mode-panel="tasks">' +
@@ -3847,9 +3839,7 @@
             '</table>' +
           '</div>' +
           '</div>' +
-          (ganttEnabled
-            ? '<div class="project-board-mode-panel" data-project-mode-panel="gantt" hidden>' + buildProjectGanttToolbarHtml(project.id, true, initialGanttMarkUnits) + '<div class="project-gantt" data-project-gantt data-project-id="' + String(project.id) + '" data-project-start-date="' + escapeTreeText(project.start_date || "") + '" data-project-end-date="' + escapeTreeText(project.end_date || "") + '" data-project-gantt-ranges="' + escapeTreeText(JSON.stringify(normalizeProjectGanttRanges(project.gantt_ranges || []))) + '" data-project-gantt-items="[]"></div></div>'
-            : '');
+          '<div class="project-board-mode-panel" data-project-mode-panel="gantt" hidden>' + buildProjectGanttToolbarHtml(project.id) + '<div class="project-gantt" data-project-gantt data-project-id="' + String(project.id) + '" data-configured-start="' + escapeTreeText(project.start_date || "") + '" data-configured-end="' + escapeTreeText(project.end_date || "") + '" data-project-gantt-ranges="' + escapeTreeText(JSON.stringify(normalizeProjectGanttRanges(project.gantt_ranges || []))) + '" data-project-gantt-items="[]"></div></div>';
         if (!project.is_direct) {
           window.setTimeout(function () {
             if (typeof window.__syncProjectHeaderAvatars === "function") {
@@ -4387,7 +4377,7 @@
 
 	      function formatProjectGanttDate(value) {
 	        if (!value) return "";
-	        var parsed = new Date(String(value));
+	        var parsed = new Date(String(value).slice(0, 10) + "T00:00:00");
 	        if (Number.isNaN(parsed.getTime())) return "";
 	        return parsed.toLocaleDateString([], { month: "short", day: "numeric" });
 	      }
@@ -4398,6 +4388,28 @@
           var month = String(dateValue.getMonth() + 1).padStart(2, "0");
           var day = String(dateValue.getDate()).padStart(2, "0");
           return year + "-" + month + "-" + day;
+        }
+
+        function projectTimelineBounds(panel, items) {
+          const start = panel.dataset.configuredStart;
+          const end = panel.dataset.configuredEnd;
+          if (start && end) return { start, end };
+
+          let earliest = end;
+          let latest = start;
+          for (const item of items) {
+            const due = normalizeProjectGanttIso(item.due_at);
+            if (!due) continue;
+            if (!earliest || due < earliest) earliest = due;
+            if (!latest || due > latest) latest = due;
+          }
+          const today = formatProjectGanttIsoLocal(new Date());
+          function offsetDay(value, days) {
+            const date = new Date((value || today) + "T00:00:00");
+            date.setDate(date.getDate() + days);
+            return formatProjectGanttIsoLocal(date);
+          }
+          return { start: start || offsetDay(earliest, -7), end: end || offsetDay(latest, 7) };
         }
 
         function defaultProjectGanttMarkUnits(startDate, endDate) {
@@ -5250,23 +5262,36 @@
             .replace(/"/g, "&quot;")
             .replace(/'/g, "&#39;");
         }
-        var startRaw = panel.getAttribute("data-project-start-date") || "";
-        var endRaw = panel.getAttribute("data-project-end-date") || "";
-        if (!startRaw || !endRaw) {
-          panel.innerHTML = '<div class="project-gantt-shell"><div class="project-gantt-empty">Set a project start and end date to use Gantt view.</div></div>';
-          return;
+        var items = parseProjectGanttItems(panel).filter(Boolean);
+        if (!isTodoGantt) {
+          const bounds = projectTimelineBounds(panel, items);
+          panel.dataset.projectStartDate = bounds.start;
+          panel.dataset.projectEndDate = bounds.end;
         }
+        var startRaw = panel.dataset.projectStartDate;
+        var endRaw = panel.dataset.projectEndDate;
 	        var startDate = new Date(startRaw + "T00:00:00");
 	        var endDate = new Date(endRaw + "T00:00:00");
         if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || endDate < startDate) {
           panel.innerHTML = '<div class="project-gantt-shell"><div class="project-gantt-empty">Project date range is invalid.</div></div>';
           return;
         }
-	        var items = parseProjectGanttItems(panel)
-	          .filter(function (item) { return !!item; });
           var projectId = String(panel.getAttribute("data-project-id") || "");
         var ganttBoard = closestProjectGanttBoard(panel);
           var markUnits = projectGanttMarkUnits(projectId, startDate, endDate, projectGanttRangesForBoard(ganttBoard));
+          if (!isTodoGantt && ganttBoard) {
+            var majorSelect = ganttBoard.querySelector('[data-project-gantt-major="' + projectId + '"]');
+            var minorSelect = ganttBoard.querySelector('[data-project-gantt-minor="' + projectId + '"]');
+            if (majorSelect) majorSelect.value = markUnits.major;
+            if (minorSelect) minorSelect.value = markUnits.minor;
+            ganttBoard.querySelectorAll('[data-project-gantt-day-mask="major"][data-project-id="' + projectId + '"]').forEach(function (input) {
+              input.checked = markUnits.majorDays.indexOf(Number(input.value)) !== -1;
+            });
+            ganttBoard.querySelectorAll('[data-project-gantt-day-mask="minor"][data-project-id="' + projectId + '"]').forEach(function (input) {
+              input.checked = markUnits.minorDays.indexOf(Number(input.value)) !== -1;
+            });
+            syncProjectGanttDayMaskVisibility(ganttBoard);
+          }
 	        var intervals = buildProjectGanttIntervals(startDate, endDate, markUnits);
         var extraRangeRows = intervals.rangeBands.reduce(function (highest, band) {
           return Math.max(highest, band.lane);
@@ -5486,7 +5511,8 @@
 		              '<div class="project-gantt-task">' +
 		                '<div class="project-gantt-task-title-row">' +
 		                  todoCheckHtml +
-		                  '<button class="project-gantt-task-title" type="button" data-open-gantt-task="' + escapeProjectGanttText(item.id) + '" data-task-title="' + escapeProjectGanttText(item.title || "Task") + '" data-project-name="' + escapeProjectGanttText(itemProjectName || "") + '">' + escapeProjectGanttText(item.title || "Task") + '</button>' +
+		                  '<button class="project-gantt-task-title" type="button" data-open-gantt-task="' + escapeProjectGanttText(item.id) + '" data-task-title="' + escapeProjectGanttText(item.title || "Task") + '" data-project-name="' + escapeProjectGanttText(itemProjectName || "") + '">' + '<span class="gantt-task-name">' + escapeProjectGanttText(item.title || "Task") + '</span>' +
+                            (isTodoGantt && itemProjectName && !(todoBucket === "awaiting" && item.response_avatars_html) ? '<span class="todo-gantt-project-name" aria-hidden="true">' + escapeProjectGanttText(itemProjectName) + '</span>' : '') + '</button>' +
                           (todoBucket !== "awaiting" && typeof window.__renderVolunteerButtonHtml === "function" ? window.__renderVolunteerButtonHtml(item) : "") +
                           (isTodoGantt ? '<span class="task-link-badges" data-task-link-badges="' + escapeProjectGanttText(item.id) + '">' + renderTreeEntityLinkBadges(item.links) + '</span>' : '') +
                           (typeof window.__renderDependencyBadgeHtml === "function" ? window.__renderDependencyBadgeHtml(item, { host: false }) : "") +
@@ -5527,10 +5553,9 @@
         if (!project || !project.id) return;
         var board = document.querySelector('[data-tree-project-board="' + String(project.id) + '"]');
         if (!board) return;
-        var ganttEnabled = !!(project.start_date && project.end_date);
         var ganttPanel = board.querySelector('[data-project-mode-panel="gantt"]');
         var ganttButton = board.querySelector('[data-project-mode-button="gantt"]');
-        if (!ganttEnabled || !ganttPanel || !ganttButton) {
+        if (!ganttPanel || !ganttButton) {
           if (typeof window.__refreshTreeProjectSnapshotLocal === "function") {
             window.__refreshTreeProjectSnapshotLocal(project.id, project);
           }
@@ -5538,16 +5563,9 @@
         }
         var gantt = ganttPanel.querySelector("[data-project-gantt]");
         if (!gantt) return;
-        gantt.setAttribute("data-project-start-date", project.start_date || "");
-        gantt.setAttribute("data-project-end-date", project.end_date || "");
-        if (typeof window.__initializeProjectBoardModes === "function") {
-          window.__initializeProjectBoardModes(board);
-        }
-        if (typeof window.__renderProjectGantt === "function") {
-          window.__renderProjectGantt(gantt);
-        } else {
-          renderProjectGantt(gantt);
-        }
+        gantt.dataset.configuredStart = project.start_date || "";
+        gantt.dataset.configuredEnd = project.end_date || "";
+        if (!ganttPanel.hidden) renderProjectGantt(gantt);
       }
       window.__updateProjectBoardDatesLocal = updateProjectBoardDatesLocal;
 
@@ -5874,25 +5892,6 @@
         });
         boards.forEach(function (board) {
           var projectId = String(board.getAttribute("data-tree-project-board") || "");
-          var gantt = board.querySelector("[data-project-gantt]");
-          if (projectId && gantt) {
-            var startRaw = String(gantt.getAttribute("data-project-start-date") || "").trim();
-            var endRaw = String(gantt.getAttribute("data-project-end-date") || "").trim();
-            if (startRaw && endRaw) {
-              var markUnits = projectGanttMarkUnits(projectId, new Date(startRaw + "T00:00:00"), new Date(endRaw + "T00:00:00"), projectGanttRangesForBoard(board));
-              var majorSelect = board.querySelector('[data-project-gantt-major="' + projectId + '"]');
-              var minorSelect = board.querySelector('[data-project-gantt-minor="' + projectId + '"]');
-              if (majorSelect) majorSelect.value = markUnits.major;
-              if (minorSelect) minorSelect.value = markUnits.minor;
-              board.querySelectorAll('[data-project-gantt-day-mask="major"][data-project-id="' + projectId + '"]').forEach(function (input) {
-                input.checked = markUnits.majorDays.indexOf(Number(input.value)) !== -1;
-              });
-              board.querySelectorAll('[data-project-gantt-day-mask="minor"][data-project-id="' + projectId + '"]').forEach(function (input) {
-                input.checked = markUnits.minorDays.indexOf(Number(input.value)) !== -1;
-              });
-            }
-          }
-          syncProjectGanttDayMaskVisibility(board);
           applyProjectBoardMode(board, state[projectId] || "tasks");
         });
       }
@@ -6716,7 +6715,7 @@
         var node = todoTree.querySelector('.todo-tree-node[data-division-id="' + divisionId + '"]:not(.is-project)');
         if (!node) {
           node = document.createElement("div");
-          node.className = "todo-tree-node";
+          node.className = "todo-tree-node is-collapsed";
           node.setAttribute("data-division-id", divisionId);
           node.innerHTML =
             '<div class="todo-tree-row">' +
@@ -6724,7 +6723,7 @@
                 '<input type="checkbox" class="todo-tree-checkbox" data-todo-division="' + divisionId + '" checked />' +
                 '<span class="todo-tree-label"></span>' +
                 '<button class="todo-tree-only-btn" type="button" data-todo-only="division" data-todo-only-id="' + divisionId + '">only</button>' +
-                '<button class="todo-tree-toggle" type="button" data-toggle-division="' + divisionId + '" aria-label="Toggle division">▾</button>' +
+                '<button class="todo-tree-toggle" type="button" data-toggle-division="' + divisionId + '" aria-label="Toggle division">▸</button>' +
               '</label>' +
             '</div>' +
             '<div class="todo-tree-children"></div>';
@@ -8572,26 +8571,8 @@
         .then((res) => res.json().catch(() => ({})).then((data) => ({ ok: res.ok, status: res.status, data })))
         .then(async (result) => {
           if (result.data && result.data.requires_project_member) {
-            const project = result.data.project || {};
-            const shareUser = result.data.user || {};
-            const label = shareUser.display_name || shareUser.email || "This user";
-            const shouldAdd = await terminDialog.show({ title: "Add project member?", message: label + " needs access to " + (project.name || "this project") + " before assignment.", action: "Add member" });
-            if (!shouldAdd || !project.id || !shareUser.id) {
-              return result.data;
-            }
-            return fetch("/api/projects/" + Number(project.id) + "/members", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              credentials: "same-origin",
-              body: JSON.stringify({ user_id: Number(shareUser.id) }),
-            })
-              .then((shareRes) => shareRes.json().catch(() => ({})).then((shareData) => ({ ok: shareRes.ok, data: shareData })))
-              .then((shareResult) => {
-                if (!shareResult.ok) {
-                  throw new Error((shareResult.data && shareResult.data.error) || "Could not add user to project");
-                }
-                return createAssignment(targetType, targetId, email, container);
-              });
+            if (!await window.__confirmAssignmentShare(result.data)) return result.data;
+            return createAssignment(targetType, targetId, email, container);
           }
           const data = result.data || {};
           if (data && data.id) {
@@ -8713,10 +8694,14 @@
 	      }
 	      const loadAssignSuggestions = () => {
 	        const value = input.value.trim();
-	        fetch(`/api/assignees?q=${encodeURIComponent(value)}`)
+	        const token = (input._suggestRequestToken || 0) + 1;
+            input._suggestRequestToken = token;
+            hideSuggest(input);
+            fetch(window.__taskAssigneeUrl(window.__assignInputProjectId(input), value))
 	          .then((res) => res.json().catch(() => ({ results: [] })))
 	          .then((data) => {
-	            showSuggest(input, data.results || []);
+	            if (input._suggestRequestToken !== token || document.activeElement !== input) return;
+                showSuggest(input, data.results || []);
 	          });
 	      };
 	      input.addEventListener("focus", () => {
@@ -8740,7 +8725,7 @@
           }
           return;
         }
-        if (event.key === "Enter" || event.key === "," || event.key === " " || event.key === "Tab") {
+        if (event.key === "Enter" || event.key === "," || (event.key === " " && input.value.includes("@")) || event.key === "Tab") {
           event.preventDefault();
           event.stopPropagation();
           const targetType = input.getAttribute("data-assign-input");
@@ -8753,6 +8738,13 @@
             if (active && active.is_disabled) return;
             if (active && active.is_no_assignee && typeof window.__markTaskNoAssigneeFromInput === "function") {
               window.__markTaskNoAssigneeFromInput(input);
+              input.value = "";
+              hideSuggest(input);
+              collapseInlineAssignInput(input);
+              return;
+            }
+            if (active && active.team_id) {
+              window.__changeAssignedTeam(targetId, active.team_id, active.label);
               input.value = "";
               hideSuggest(input);
               collapseInlineAssignInput(input);
@@ -9824,7 +9816,17 @@
         menu.dataset.placement = placeAbove ? "top" : "bottom";
       };
 
-	    const showSuggest = (input, results) => {
+	    window.__mountAssignSuggest = (input, menu) => {
+      document.body.appendChild(menu);
+      input.dataset.suggestId = "active";
+      input._suggestEl = menu;
+      input._suggestPositionHandler = () => positionAssignSuggest(input, menu);
+      window.addEventListener("resize", input._suggestPositionHandler);
+      window.addEventListener("scroll", input._suggestPositionHandler, true);
+      positionAssignSuggest(input, menu);
+    };
+
+    const showSuggest = (input, results) => {
 	      hideSuggest(input);
 	      if (typeof window.__withAssignSpecialSuggestions === "function") {
 	        results = window.__withAssignSpecialSuggestions(input, results);
@@ -9858,7 +9860,8 @@
 	          ? `<span class="assign-suggest-avatar"><img src="${escapeHtml(item.avatar_url)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.parentNode.textContent='${escapeHtml(label.charAt(0).toUpperCase())}'; this.remove();" /></span>`
 	          : `<span class="assign-suggest-avatar">${escapeHtml(label.charAt(0).toUpperCase())}</span>`;
 	        btn.innerHTML = `${avatar}<span class="assign-suggest-copy"><span class="assign-suggest-label">${escapeHtml(label)}</span>${meta}</span>`;
-	        if (item.is_no_assignee) btn.classList.add("assign-suggest-no-assignee");
+	        if (item.requires_project_share) btn.classList.add("requires-project-share");
+          if (item.is_no_assignee) btn.classList.add("assign-suggest-no-assignee");
 	        if (item.is_disabled) btn.disabled = true;
 	        btn.addEventListener("mousedown", (event) => {
 	          event.preventDefault();
@@ -9899,14 +9902,8 @@
 	        input._suggestButtons.push(btn);
         menu.appendChild(btn);
       });
-      document.body.appendChild(menu);
-      input.dataset.suggestId = "active";
-      input._suggestEl = menu;
-	      input._suggestPositionHandler = () => positionAssignSuggest(input, menu);
-	      window.addEventListener("resize", input._suggestPositionHandler);
-	      window.addEventListener("scroll", input._suggestPositionHandler, true);
-	      positionAssignSuggest(input, menu);
-	      setSuggestActiveIndex(input, 0);
+      window.__mountAssignSuggest(input, menu);
+      setSuggestActiveIndex(input, 0);
     };
 
     const hideSuggest = (input) => {
@@ -9924,6 +9921,8 @@
         input.dataset.suggestId = "";
       }
     };
+
+    window.__hideAssignSuggest = hideSuggest;
 
     const getEditableCells = (row) =>
       Array.from(row.querySelectorAll(".editable")).filter((cell) => cell.offsetParent !== null);
@@ -10507,7 +10506,8 @@
     let googleDriveConnectUrl = "/connect/google/drive?popup=1";
     let googleDriveResumePickerAfterConnect = false;
     let quickTaskSelection = { projectId: "", groupId: "" };
-    let quickTaskAssigneeCache = {};
+    let quickTaskAssigneeMatches = [];
+    let quickTaskAssigneeSearchToken = 0;
     let quickTaskAssigneeOptions = [];
     let quickTaskDueModeValue = "asap";
     const copyGroupProjectFallback = [
@@ -11804,6 +11804,8 @@
     function quickTaskSetAssigneePickerOpen(nextOpen) {
       if (!quickTaskAssigneePicker || !quickTaskAssigneeTrigger) return;
       var isOpen = !!nextOpen && !quickTaskAssigneeTrigger.disabled;
+      quickTaskAssigneeSearchToken++;
+      quickTaskAssigneeMatches = [];
       if (isOpen) quickTaskSetProjectPickerOpen(false);
       quickTaskAssigneePicker.classList.toggle("hidden", !isOpen);
       quickTaskAssigneeTrigger.classList.toggle("hidden", isOpen);
@@ -11842,18 +11844,18 @@
       }
       if (!quickTaskAssigneeList) return;
       var searchValue = quickTaskAssigneeSearch ? String(quickTaskAssigneeSearch.value || "").trim().toLowerCase() : "";
-      var visibleOptions = quickTaskAssigneeOptions.filter(function (member) {
-        if (!searchValue) return true;
-        return [member && member.display_name, member && member.email].join(" ").toLowerCase().indexOf(searchValue) >= 0;
-      });
+      const local = quickTaskAssigneeOptions.filter(member => !member.requires_project_share &&
+        (!searchValue || [member.display_name, member.email].join(" ").toLowerCase().includes(searchValue)));
+      const localValues = new Set(local.map(member => member.value || member.email));
+      const visibleOptions = local.concat(quickTaskAssigneeMatches.filter(member => !localValues.has(member.value || member.email)));
       quickTaskAssigneeList.innerHTML = visibleOptions.map(function (member) {
         var email = String(member.value || member.email || "").trim();
         var label = String((member && (member.display_name || member.email)) || email || "User").trim();
         var isSelected = email === selectedEmail;
-        return '<button class="quick-task-assignee-option' + (isSelected ? ' is-selected' : '') + '" type="button" data-quick-task-assignee-option="' + quickTaskEscape(email) + '" aria-selected="' + (isSelected ? 'true' : 'false') + '">' +
+        return '<button class="quick-task-assignee-option' + (isSelected ? ' is-selected' : '') + (member.requires_project_share ? ' requires-project-share' : '') + '" type="button" data-quick-task-assignee-option="' + quickTaskEscape(email) + '" aria-selected="' + (isSelected ? 'true' : 'false') + '">' +
           quickTaskAssigneeAvatarHtml(member) +
           '<span class="quick-task-assignee-option-copy"><span class="quick-task-assignee-option-title">' + quickTaskEscape(label) + '</span>' +
-          (member.value ? '' : email && email !== label ? '<span class="quick-task-assignee-option-meta">' + quickTaskEscape(email) + '</span>' : '') + '</span>' +
+          (member.requires_project_share ? '<span class="quick-task-assignee-option-meta">Requires project access</span>' : member.value ? '' : email && email !== label ? '<span class="quick-task-assignee-option-meta">' + quickTaskEscape(email) + '</span>' : '') + '</span>' +
         '</button>';
       }).join("") || '<div class="footer-note quick-task-project-empty">' + (searchValue ? 'No matching assignees.' : 'No assignees available.') + '</div>';
       if (quickTaskAssigneePicker && !quickTaskAssigneePicker.classList.contains("hidden")) {
@@ -11866,13 +11868,8 @@
     function quickTaskLoadAssignees(projectId) {
       if (!quickTaskAssigneeSelect || !projectId) return Promise.resolve([]);
       var key = String(projectId);
-      if (quickTaskAssigneeCache[key]) {
-        return Promise.resolve(quickTaskAssigneeCache[key]).then(function (members) {
-          quickTaskPopulateAssigneeOptions(members);
-          return members;
-        });
-      }
       quickTaskAssigneeSelect.disabled = true;
+      if (quickTaskSubmit) quickTaskSubmit.disabled = true;
       quickTaskAssigneeSelect.innerHTML = '<option>Loading…</option>';
       if (quickTaskAssigneeTrigger) quickTaskAssigneeTrigger.disabled = true;
       if (quickTaskAssigneeLabel) quickTaskAssigneeLabel.textContent = "Loading...";
@@ -11887,11 +11884,12 @@
           var members = Array.isArray(result.data && result.data.members) ? result.data.members : [];
           members = members.concat([{value: "project", display_name: "Project members"}],
             (result.data.teams || []).map(team => ({value: "team:" + team.id, display_name: team.name, team_id: team.id, appearance: team.appearance})));
-          quickTaskAssigneeCache[key] = members;
+          if (String(quickTaskSelection.projectId) !== key) return [];
           quickTaskPopulateAssigneeOptions(members);
           return members;
         })
         .catch(function (error) {
+          if (String(quickTaskSelection.projectId) !== key) return [];
           console.error("quickTaskLoadAssignees failed", error);
           var fallback = [{
             email: dashboardUserEmail,
@@ -11930,6 +11928,7 @@
       }
       quickTaskAssigneeOptions = options;
       quickTaskAssigneeSelect.disabled = false;
+      if (quickTaskSubmit) quickTaskSubmit.disabled = false;
       quickTaskAssigneeSelect.value = defaultValue;
       quickTaskRenderAssigneePicker();
     }
@@ -12069,14 +12068,21 @@
       }
       if (quickTaskSubmit) quickTaskSubmit.disabled = true;
       quickTaskSetStatus("Creating…");
-      fetch("/api/tasks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify(payload),
-      })
-        .then(function (res) { return res.json().catch(function () { return {}; }).then(function (data) { return { ok: res.ok, status: res.status, data: data }; }); })
-        .then(function (result) {
+      const create = async () => {
+        const res = await fetch("/api/tasks", {
+          method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload),
+        });
+        return {ok: res.ok, data: await res.json()};
+      };
+      create()
+        .then(async function (result) {
+          if (result.data.requires_project_member || result.data.share_required) {
+            if (!await window.__confirmAssignmentShare(result.data)) {
+              quickTaskSetStatus("");
+              return;
+            }
+            result = await create();
+          }
           if (!result.ok || !result.data || !result.data.task || !result.data.task.id) {
             throw new Error((result.data && result.data.error) || "Unable to create task");
           }
@@ -13125,7 +13131,24 @@
     }
 
     if (quickTaskAssigneeSearch) {
-      quickTaskAssigneeSearch.addEventListener("input", quickTaskRenderAssigneePicker);
+      quickTaskAssigneeSearch.addEventListener("input", async function () {
+        const token = ++quickTaskAssigneeSearchToken;
+        const projectId = quickTaskSelection.projectId;
+        const query = quickTaskAssigneeSearch.value.trim();
+        quickTaskAssigneeMatches = [];
+        quickTaskRenderAssigneePicker();
+        if (!query || !projectId) return;
+        try {
+          const response = await fetch(window.__taskAssigneeUrl(projectId, query));
+          if (!response.ok) return;
+          const data = await response.json();
+          if (token !== quickTaskAssigneeSearchToken || projectId !== quickTaskSelection.projectId) return;
+          quickTaskAssigneeMatches = data.results.map(item => item.team_id
+            ? {...item, value: "team:" + item.team_id, display_name: item.label}
+            : item);
+          quickTaskRenderAssigneePicker();
+        } catch (error) { console.error("Assignee search failed", error); }
+      });
       quickTaskAssigneeSearch.addEventListener("keydown", function (event) {
         if (event.key !== "ArrowDown" || !quickTaskAssigneeList) return;
         var firstOption = quickTaskAssigneeList.querySelector("[data-quick-task-assignee-option]");
@@ -13140,7 +13163,13 @@
         var button = event.target.closest("[data-quick-task-assignee-option]");
         if (!button || !quickTaskAssigneeSelect) return;
         event.preventDefault();
-        quickTaskAssigneeSelect.value = button.getAttribute("data-quick-task-assignee-option") || "";
+        const value = button.dataset.quickTaskAssigneeOption;
+        const match = quickTaskAssigneeMatches.find(member => (member.value || member.email) === value);
+        if (match && !Array.from(quickTaskAssigneeSelect.options).some(option => option.value === value)) {
+          quickTaskAssigneeOptions = quickTaskAssigneeOptions.concat(match);
+          quickTaskAssigneeSelect.add(new Option(match.display_name || match.email, value));
+        }
+        quickTaskAssigneeSelect.value = value;
         quickTaskRenderAssigneePicker();
         quickTaskSetAssigneePickerOpen(false);
       });
@@ -15138,7 +15167,17 @@
     customElements.define("todo-response-avatars", class extends HTMLElement {
       connectedCallback() {
         this.observer = new ResizeObserver(() => {
-          var collapsed = this.clientWidth < this.firstElementChild.offsetWidth;
+          const stripWidth = this.firstElementChild.offsetWidth;
+          var collapsed = this.clientWidth < stripWidth;
+          const project = this.querySelector(".todo-gantt-project-name");
+          if (project) {
+            // The title and response avatars take their usual space first.
+            let previous = this.previousElementSibling;
+            while (previous && !previous.offsetWidth) previous = previous.previousElementSibling;
+            const available = this.clientWidth - (collapsed ? 23 : stripWidth);
+            project.style.visibility = previous?.matches(".project-gantt-task-title") &&
+              project.offsetWidth + 6 <= available ? "visible" : "hidden";
+          }
           this.toggleAttribute("collapsed", collapsed);
           if (!collapsed && this.contains(responseRosterButton)) closeResponseRoster();
         });
@@ -15164,7 +15203,7 @@
       }
     });
 
-    function responseAvatarsHtml(task) {
+    function responseAvatarsHtml(task, projectName) {
       var accepted = new Set((task.volunteer.accepted_assignment_ids || []).map(String));
       var avatars = (task.assignments || []).map(function (assignment) {
         var confirmed = accepted.has(String(assignment.id));
@@ -15190,7 +15229,9 @@
       return '<todo-response-avatars data-task-id="' + escapeHtml(task.id) + '"><span class="todo-avatar-strip">' + avatars.join("") + '</span>' +
         '<button class="todo-response-donut" type="button" aria-expanded="false" aria-controls="todo-response-roster" aria-label="' + escapeHtml(summary) +
         '" style="background:conic-gradient(' + filledColor + ' 0 ' + percent + '%, ' + pendingColor + ' 0)"><span>' +
-        avatars.length + '</span></button></todo-response-avatars>';
+        avatars.length + '</span></button>' +
+        (projectName ? '<span class="todo-gantt-project-name" aria-hidden="true">' + escapeHtml(projectName) + '</span>' : '') +
+        '</todo-response-avatars>';
 
     }
 
@@ -17527,18 +17568,15 @@
     function assignInputProjectId(input) {
       if (!input) return "";
       if (input === taskSettingsAssigneeEl || input === taskSettingsFollowerEl) {
-        return currentTaskData && currentTaskData.project_id ? String(currentTaskData.project_id) : "";
+        return String(currentTaskData?.project_id || dashboardTaskEntity(currentTaskId)?.project_id || "");
       }
-      var todoItem = input.closest(".todo-item[data-project-id]");
-      if (todoItem) {
-        return todoItem.getAttribute("data-project-id") || "";
-      }
-      var table = input.closest(".tasks-table[data-project-id]");
-      if (table) {
-        return table.getAttribute("data-project-id") || "";
-      }
-      return "";
+      return input.closest("[data-project-id]")?.dataset.projectId ||
+        String(dashboardTaskEntity(assignmentTaskIdForInput(input))?.project_id || "");
     }
+
+    window.__assignInputProjectId = assignInputProjectId;
+    window.__taskAssigneeUrl = (projectId, query) =>
+      "/api/assignees?" + new URLSearchParams({project_id: projectId || "", q: query});
 
     function assignmentTaskIdForInput(input) {
       if (!input) return "";
@@ -17647,11 +17685,8 @@
       var taskId = assignmentTaskIdForInput(input);
       if (taskId) {
         var task = assignmentTaskForInput(input) || {};
-        const teams = {{ assignment_team_options|tojson }};
         const selected = new Set((task.assigned_teams || []).map(team => team.id));
-        const query = input.value.trim().toLowerCase();
-        list.splice(2, 0, ...teams.filter(team => (!team.project_id || String(team.project_id) === String(projectId)) && !selected.has(team.id) && team.name.toLowerCase().includes(query))
-          .map(team => ({team_id: team.id, appearance: team.appearance, label: team.name, meta_label: "Team"})));
+        list = list.filter(item => !item.team_id || !selected.has(item.team_id));
         var hasAssignments = (Array.isArray(task.assignments) && task.assignments.length > 0) || assignmentGroups.sources(task).length > 0;
         list.splice(projectId ? 2 : 1, 0, {
           type: "action",
@@ -17663,18 +17698,17 @@
           accepted_count: 0,
         });
       }
+      const query = input.value.trim().toLowerCase();
+      if (query && taskId) {
+        list = list.filter(item => !(item.is_add_all || item.is_add_me || item.is_no_assignee) ||
+          [item.label, item.display_name, item.email].some(value => (value || "").toLowerCase().includes(query)));
+      }
       return list;
     }
     window.__withAssignSpecialSuggestions = withAssignSpecialSuggestions;
 
     function hideLocalAssignSuggest(input) {
-      if (input && input._suggestEl) {
-        input._suggestEl.remove();
-        input._suggestEl = null;
-        input._suggestItems = [];
-        input._suggestButtons = [];
-        input._suggestActiveIndex = 0;
-      }
+      window.__hideAssignSuggest(input);
     }
 
     function showLocalAssignSuggestError(input, label, retry) {
@@ -17696,12 +17730,9 @@
       }
       var items = Array.isArray(results) ? results.slice() : [];
       if (!opts.loading && !items.length) return;
-      var rect = input.getBoundingClientRect();
       var menu = document.createElement("div");
       menu.className = "assign-suggest";
       menu.style.setProperty("--assignment-color", window.__assignmentInputColor(input));
-      menu.style.left = rect.left + window.scrollX + "px";
-      menu.style.top = rect.bottom + window.scrollY + 4 + "px";
       input._suggestItems = items;
       input._suggestButtons = [];
       input._suggestActiveIndex = 0;
@@ -17740,6 +17771,7 @@
             ? '<span class="assign-suggest-avatar"><img src="' + escapeHtml(item.avatar_url) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.parentNode.textContent=' + JSON.stringify(label.charAt(0).toUpperCase()) + '; this.remove();" /></span>'
             : '<span class="assign-suggest-avatar">' + initial + "</span>";
           btn.innerHTML = avatar + '<span class="assign-suggest-copy"><span class="assign-suggest-label">' + escapeHtml(label) + "</span>" + meta + "</span>";
+          if (item.requires_project_share) btn.classList.add("requires-project-share");
           if (item.is_no_assignee) btn.classList.add("assign-suggest-no-assignee");
           if (item.is_disabled) btn.disabled = true;
           if (item.is_error) {
@@ -17786,8 +17818,7 @@
           menu.appendChild(btn);
         });
       }
-      document.body.appendChild(menu);
-      input._suggestEl = menu;
+      window.__mountAssignSuggest(input, menu);
       if (!opts.loading && typeof window.__setSuggestActiveIndex === "function") {
         window.__setSuggestActiveIndex(input, 0);
       }
@@ -21297,34 +21328,34 @@
         })
         .then(async function (result) {
           if (result && result.data && result.data.requires_project_member) {
-            var project = result.data.project || {};
-            var shareUser = result.data.user || {};
-            var label = shareUser.display_name || shareUser.email || "This user";
-            var shouldAdd = await terminDialog.show({ title: "Add project member?", message: label + " needs access to " + (project.name || "this project") + " before assignment.", action: "Add member" });
-            if (!shouldAdd || !project.id || !shareUser.id) {
-              return result;
+            try {
+              if (await window.__confirmAssignmentShare(result.data)) return createSettingsAssignment(email, targetTaskId);
+            } catch (error) {
+              return {ok: false, data: {error: error.message}};
             }
-            return fetch("/api/projects/" + Number(project.id) + "/members", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              credentials: "same-origin",
-              body: JSON.stringify({ user_id: Number(shareUser.id) }),
-            })
-              .then(function (shareRes) {
-                return shareRes.json().catch(function () { return {}; }).then(function (shareData) {
-                  return { ok: shareRes.ok, data: shareData };
-                });
-              })
-              .then(function (shareResult) {
-                if (!shareResult.ok) {
-                  return { ok: false, data: shareResult.data || { error: "Could not add user to project" } };
-                }
-                return createSettingsAssignment(email, targetTaskId);
-              });
           }
           return result;
         });
     }
+
+    window.__confirmAssignmentShare = async function(data) {
+      const team = !!data.share_required;
+      const projectId = team ? data.project_id : data.project.id;
+      const name = team ? data.team_name : (data.user.display_name || data.user.email);
+      const consent = await terminDialog.show(team
+        ? {title: "Share project with " + name + "?", message: "Current and future members of " + name + " will have access to " + data.project_name + ".", action: "Share and assign"}
+        : {title: "Add project member?", message: name + " needs access to " + data.project.name + " before assignment.", action: "Add member"});
+      if (!consent) return false;
+      const res = await fetch("/api/projects/" + projectId + (team ? "/teams" : "/members"), {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(team ? {team_id: data.team_id} : {user_id: data.user.id}),
+      });
+      if (!res.ok) {
+        const error = await res.json().catch(() => ({}));
+        throw new Error(error.error || "Could not grant project access.");
+      }
+      return true;
+    };
 
     window.__changeAssignedTeam = async function(taskId, teamId, name, remove = false) {
       if (!taskId || window.__taskIdIsLocked(taskId)) return;
@@ -21333,12 +21364,7 @@
         let response = await fetch(url, {method: remove ? "DELETE" : "PUT"});
         let data = await response.json();
         if (data.share_required) {
-          if (!await terminDialog.show({title: "Share project with " + name + "?",
-              message: "Current and future members of " + name + " will have access to " + data.project_name + ".",
-              action: "Share and assign"})) return;
-          const share = await fetch("/api/projects/" + data.project_id + "/teams", {method: "POST",
-            headers: {"Content-Type": "application/json"}, body: JSON.stringify({team_id: teamId})});
-          if (!share.ok) throw new Error("Could not share the project.");
+          if (!await window.__confirmAssignmentShare({...data, team_name: name, team_id: teamId})) return;
           response = await fetch(url, {method: "PUT"});
           data = await response.json();
         }
@@ -25736,6 +25762,7 @@
         }
         item.className = "problem-task-item";
         item.setAttribute("data-problem-task-id", String(task.id));
+        item.dataset.projectId = String(task.project_id);
         item.style.setProperty("--problem-color", meta.divisionColor || "var(--accent)");
         item.innerHTML =
           '<div class="problem-task-title-line">' +
@@ -26493,14 +26520,14 @@
         var requestToken = (Number(taskSettingsAssigneeEl._suggestRequestToken || 0) + 1);
         taskSettingsAssigneeEl._suggestRequestToken = requestToken;
         showLocalAssignSuggestLoading(taskSettingsAssigneeEl, "Loading assignees…");
-        fetch("/api/assignees?q=" + encodeURIComponent(value), { credentials: "same-origin" })
+        fetch(window.__taskAssigneeUrl(assignInputProjectId(taskSettingsAssigneeEl), value), { credentials: "same-origin" })
           .then(function (res) { return res.json().catch(function () { return { results: [] }; }); })
           .then(function (data) {
-            if (!taskSettingsAssigneeEl || Number(taskSettingsAssigneeEl._suggestRequestToken || 0) !== requestToken) return;
+            if (document.activeElement !== taskSettingsAssigneeEl || taskSettingsAssigneeEl._suggestRequestToken !== requestToken) return;
             showLocalAssignSuggest(taskSettingsAssigneeEl, data.results || []);
           })
           .catch(function (error) {
-            if (!taskSettingsAssigneeEl || Number(taskSettingsAssigneeEl._suggestRequestToken || 0) !== requestToken) return;
+            if (document.activeElement !== taskSettingsAssigneeEl || taskSettingsAssigneeEl._suggestRequestToken !== requestToken) return;
             console.error("assignment search failed", error);
             showLocalAssignSuggestError(taskSettingsAssigneeEl, "Could not load assignees", loadSettingsAssignmentSuggestions);
           });
@@ -29680,7 +29707,7 @@
         if (typeof window.__updateProjectBoardDatesLocal === "function") {
           window.__updateProjectBoardDatesLocal(project);
         }
-        if (typeof isTreeRealtimeView === "function" && isTreeRealtimeView() && typeof window.__refreshTreeProjectSnapshotLocal === "function") {
+        if (typeof window.__refreshTreeProjectSnapshotLocal === "function") {
           window.__refreshTreeProjectSnapshotLocal(project.id, project);
         }
         if (typeof window.__applyTodoFilters === "function") window.__applyTodoFilters();
@@ -31138,7 +31165,6 @@
       var sidebarCollapseStorageKey = "termin:dashboard-sidebar:collapsed";
       var legacySidebarCollapseStorageKey = "termin:todo-sidebar:collapsed";
       var sidebarCollapsedPreference = false;
-      var todoInitialShowCompleted = {{ 'true' if show_completed else 'false' }};
       var sidebarToggle = document.querySelector("[data-sidebar-toggle]");
       var layout = document.querySelector("[data-layout]");
       var assigneeDropdown = document.querySelector("[data-todo-assignee-dropdown]");
@@ -31231,24 +31257,24 @@
         });
         document.querySelectorAll("[data-todo-assignee]").forEach(function (cb) {
           var id = String(cb.getAttribute("data-todo-assignee"));
-          cb.checked = next.assignees && typeof next.assignees[id] === "boolean" ? next.assignees[id] : true;
+          cb.checked = next.assignees && typeof next.assignees[id] === "boolean" ? next.assignees[id] : id === "user:" + currentUserId;
         });
         if (showCompletedMaster) {
           showCompletedMaster.checked = next.completed && typeof next.completed.master === "boolean"
             ? next.completed.master
-            : todoInitialShowCompleted;
+            : false;
         }
         document.querySelectorAll("[data-todo-show-completed-window]").forEach(function (cb) {
           var id = String(cb.getAttribute("data-todo-show-completed-window"));
           cb.checked = next.completed && next.completed.windows && typeof next.completed.windows[id] === "boolean"
             ? next.completed.windows[id]
-            : todoInitialShowCompleted;
+            : false;
         });
         document.querySelectorAll(".todo-tree-node[data-division-id]:not(.is-project)").forEach(function (node) {
           var id = String(node.getAttribute("data-division-id"));
           var expanded = next.expanded && next.expanded.divisions && typeof next.expanded.divisions[id] === "boolean"
             ? next.expanded.divisions[id]
-            : true;
+            : false;
           node.classList.toggle("is-collapsed", !expanded);
           var toggle = node.querySelector('[data-toggle-division="' + id + '"]');
           if (toggle) toggle.textContent = expanded ? "▾" : "▸";
@@ -31312,6 +31338,10 @@
         }
         if (!checked.length) {
           assigneeSummary.textContent = "No assignees";
+          return;
+        }
+        if (checked.length === 1 && checked[0].dataset.todoAssignee === "user:" + currentUserId) {
+          assigneeSummary.textContent = "Just me";
           return;
         }
         if (checked.length === 1) {
@@ -32235,7 +32265,7 @@
               dependents: Array.isArray(task.dependents) ? task.dependents : [],
               github_meta: task.github_meta || null,
               assignment_groups: assignmentGroups.sources(task),
-              response_avatars_html: awaiting ? responseAvatarsHtml(task) : "",
+              response_avatars_html: awaiting ? responseAvatarsHtml(task, projectName) : "",
               todo_check_html: awaiting || task.github_meta ? "" : renderTodoChecklistControl(task),
               group_id: "todo-bucket:" + bucketKey,
               group_name: bucketLabel,

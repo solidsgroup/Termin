@@ -15,9 +15,8 @@
     node.replaceChildren();
     node.classList.toggle("is-borderless", Boolean(style.use_image && style.image && style.image_outline === false));
     node.style.setProperty("--team-color", style.color);
-    if (node.parentElement?.classList.contains("is-team-share")) {
-      node.parentElement.style.setProperty("--team-color", style.color);
-    }
+    const badge = node.closest(".is-team-share, .badge-group-assignment");
+    if (badge) badge.style.setProperty("--team-color", style.color);
     if (style.image && style.use_image) {
       const img = document.createElement("img");
       img.alt = "";
