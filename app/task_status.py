@@ -387,7 +387,7 @@ def _base_task_status_meta(
             response = poll_response_by_identity.get(assignee_key) if assignee_key else None
             option_ids = list(response.get("option_ids") or []) if response else []
             responded = bool(option_ids)
-            if poll_payload.get("response_mode") == "custom":
+            if poll_payload.get("response_mode") == "custom" and poll_payload.get("row_selection", "all") == "all":
                 responded = bool(option_ids) and len(option_ids) == len(poll_payload["options"])
             assignee["status"] = "complete" if responded else "open"
             assignee["state"] = "complete" if responded else "open"
@@ -437,6 +437,7 @@ def _base_task_status_meta(
             "poll_allows_multiple": bool(poll_payload.get("allows_multiple")),
             "poll_allow_voter_options": bool(poll_payload.get("allow_voter_options")),
             "poll_has_responses": poll_has_responses,
+            "poll_has_multirow_response": any(len(row.get("answers", {})) > 1 for row in poll_payload["responses"]),
             "poll_closed": bool(poll_payload.get("closed")),
             "poll_results_visibility": str(poll_payload.get("results_visibility") or "everyone"),
             "poll_results_visible": can_view_results,

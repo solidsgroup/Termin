@@ -7858,4 +7858,133 @@ test('custom poll response validation and email collaborator voting preserve pri
   const full = await fetchTaskViaApi(page, task.id);
   expect(full.status_meta.poll_complete_count).toBe(2);
   expect(full.status_meta.poll_option_results[0].responders.map(row => row.response_option_id).sort()).toEqual(['no', 'yes']);
+  await patchTask(page, task.id, {poll: {...poll, results_visibility: 'everyone', allow_voter_options: true}});
+  await page.goto(portal);
+  await page.locator(`[data-open-collab-poll="${task.id}"]`).click();
+  const dialog = page.locator('#collab-poll-response-dialog');
+  await expect(dialog.locator('[data-custom-poll-item="a"] .poll-response-responder')).toHaveCount(2);
+  await dialog.getByRole('textbox', {name: 'Suggest an option'}).fill('Wednesday');
+  await dialog.locator('[data-poll-suggestion] [data-custom-poll-choice="yes"]').click();
+  await page.locator('#collab-poll-response-save').click();
+  await expect(dialog).toBeHidden();
+  const updated = (await (await request.get(`${portal}/tasks/${task.id}/poll`)).json()).task;
+  const suggestedId = updated.poll.options.find(option => option.label === 'Wednesday').id;
+  expect(updated.status_meta.poll_viewer_answers).toEqual({a: 'no', b: 'yes', [suggestedId]: 'yes'});
+});
+
+test('custom polls align settings and apply suggestions, closing and result visibility to voters', async ({page, browser, request}) => {
+  const state = await fetchSeedState(request);
+  await login(page, state.owner.email, state.owner.password);
+  const task = await createTask(page, {project_id: state.project.id, title: 'Meeting dates', assignee_email: state.member.email});
+  await patchTask(page, task.id, {task_type: 'poll', poll: {response_mode: 'custom',
+    response_options: [{id: 'yes', label: 'Yes'}, {id: 'no', label: 'No'}], options: [{id: 'mon', label: 'Monday'}]}});
+  await page.goto('/task/' + task.id);
+  await page.locator('[data-drawer-tab="poll"]').click();
+  const editor = page.locator('#task-settings-poll-editor');
+  const suggestions = editor.locator('#task-settings-poll-voter-options');
+  const closed = editor.locator('#task-settings-poll-closed');
+  const visibility = editor.locator('#task-settings-poll-results-visibility');
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({width, height: 840});
+    await expect(suggestions).toBeVisible();
+    const positions = await editor.locator(':scope > .discussion-setting-field').evaluateAll(rows => rows.map(row => {
+      const control = row.querySelector('input, select').getBoundingClientRect();
+      const label = row.firstElementChild.getBoundingClientRect();
+      return [Math.round(label.left), Math.round(control.left), Math.round((control.top + control.bottom - label.top - label.bottom) / 2)];
+    }));
+    expect(new Set(positions.map(([x]) => x)).size).toBe(1);
+    expect(new Set(positions.map(([, x]) => x)).size).toBe(1);
+    expect(positions.every(([, , y]) => Math.abs(y) <= 1)).toBeTruthy();
+  }
+  await suggestions.check();
+  await visibility.selectOption('creator');
+  await expect.poll(async () => (await fetchTaskViaApi(page, task.id)).poll).toMatchObject({allow_voter_options: true, results_visibility: 'creator'});
+  const member = await browser.newPage();
+  await login(member, state.member.email, state.member.password);
+  await member.goto('/task/' + task.id);
+  await member.locator('#task-settings-status').click();
+  await expect(member.locator('#poll-response-results')).toBeHidden();
+  await member.locator('[data-custom-poll-item="mon"] [data-custom-poll-choice="no"]').click();
+  await member.getByRole('textbox', {name: 'Suggest an option'}).fill('Tuesday');
+  await member.locator('[data-poll-suggestion] [data-custom-poll-choice="yes"]').click();
+  await member.locator('#poll-response-save').click();
+  await expect(member.locator('#poll-response-dialog')).toBeHidden();
+  const saved = await fetchTaskViaApi(member, task.id);
+  const tuesday = saved.poll.options.find(option => option.label === 'Tuesday');
+  expect(saved.status_meta.poll_viewer_answers).toEqual({mon: 'no', [tuesday.id]: 'yes'});
+  const responseUrl = '/api/tasks/' + task.id + '/poll_response';
+  await closed.check();
+  await visibility.selectOption('everyone');
+  await expect.poll(async () => (await fetchTaskViaApi(member, task.id)).poll).toMatchObject({closed: true, results_visibility: 'everyone'});
+  await member.goto('/task/' + task.id);
+  await member.locator('[data-drawer-tab="settings"]').click();
+  await member.locator('#task-settings-status').click();
+  await expect(member.locator('#poll-response-save')).toBeDisabled();
+  await expect(member.locator('[data-poll-suggestion]')).toHaveCount(0);
+  await member.locator('#poll-response-results').click();
+  await expect(member.locator('#poll-results-grid')).toContainText('Tuesday');
+  expect((await member.request.post(responseUrl, {data: {answers: {}, new_option_label: 'Wednesday'}})).status()).toBe(423);
+  await closed.uncheck();
+  await suggestions.uncheck();
+  await expect.poll(async () => (await fetchTaskViaApi(member, task.id)).poll).toMatchObject({closed: false, allow_voter_options: false});
+  expect((await member.request.post(responseUrl, {data: {answers: {}, new_option_label: 'Wednesday'}})).status()).toBe(409);
+  await member.close();
+});
+
+test('custom row selection limits votes and saves several suggested rows together', async ({page, request}) => {
+  const state = await fetchSeedState(request);
+  await login(page, state.owner.email, state.owner.password);
+  const task = await createTask(page, {project_id: state.project.id, title: 'Choose days', assignee_email: state.owner.email});
+  const config = {response_mode: 'custom', allow_voter_options: true,
+    response_options: [{id: 'yes', label: 'Yes'}, {id: 'maybe', label: 'Maybe'}],
+    options: [{id: 'mon', label: 'Monday'}, {id: 'tue', label: 'Tuesday'}]};
+  await patchTask(page, task.id, {task_type: 'poll', poll: config});
+  await page.goto('/task/' + task.id);
+  const settings = page.locator('#task-settings-poll-row-selection');
+  const changeSelection = async value => {
+    await page.locator('[data-drawer-tab="poll"]').click();
+    await settings.selectOption(value);
+    await expect.poll(async () => (await fetchTaskViaApi(page, task.id)).poll.row_selection).toBe(value);
+    await page.locator('[data-drawer-tab="settings"]').click();
+    await page.locator('#task-settings-status').click();
+  };
+  await changeSelection('single');
+  const choice = (row, value) => page.locator(`[data-custom-poll-item="${row}"] [data-custom-poll-choice="${value}"]`);
+  await choice('mon', 'yes').click();
+  await choice('tue', 'maybe').click();
+  await expect(choice('mon', 'yes')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('[data-add-poll-suggestion]')).toHaveCount(0);
+  const responseUrl = '/api/tasks/' + task.id + '/poll_response';
+  for (const payload of [{answers: {mon: 'yes', tue: 'maybe'}}, {answers: {}, new_options: [{label: 'Wed'}, {label: 'Thu'}]}]) {
+    expect((await page.request.post(responseUrl, {data: payload})).status()).toBe(409);
+  }
+  await page.locator('#poll-response-save').click();
+  await expect(page.locator('#poll-response-dialog')).toBeHidden();
+  let snapshot = await fetchTaskViaApi(page, task.id);
+  expect(snapshot.status_meta.poll_viewer_answers).toEqual({tue: 'maybe'});
+  expect(snapshot.status_meta.my_status_state).toBe('complete');
+  await changeSelection('multiple');
+  await expect(choice('tue', 'maybe')).toHaveAttribute('aria-pressed', 'true');
+  await choice('tue', 'yes').click();
+  await expect(choice('tue', 'maybe')).toHaveAttribute('aria-pressed', 'false');
+  const add = page.locator('[data-add-poll-suggestion]');
+  const suggestions = page.locator('[data-poll-suggestion]');
+  for (const [index, [label, answer]] of [['Wednesday', 'maybe'], ['Thursday', 'yes']].entries()) {
+    if (index) await add.click();
+    const row = suggestions.nth(index);
+    await row.getByRole('textbox').fill(label);
+    await row.locator(`[data-custom-poll-choice="${answer}"]`).click();
+  }
+  await page.locator('#poll-response-save').click();
+  await expect(page.locator('#poll-response-dialog')).toBeHidden();
+  snapshot = await fetchTaskViaApi(page, task.id);
+  expect(snapshot.poll.options.map(option => option.label)).toEqual(['Monday', 'Tuesday', 'Wednesday', 'Thursday']);
+  expect(snapshot.status_meta.poll_viewer_answers).toEqual({tue: 'yes', [snapshot.poll.options[2].id]: 'maybe', [snapshot.poll.options[3].id]: 'yes'});
+  expect(snapshot.status_meta.poll_complete_count).toBe(1);
+  const bad = await page.request.post(responseUrl, {data: {answers: {}, new_options: [{label: 'Friday'}, {label: 'Saturday', response_id: 'invalid'}]}});
+  expect(bad.status()).toBe(409);
+  expect((await fetchTaskViaApi(page, task.id)).poll.options).toEqual(snapshot.poll.options);
+  await page.locator('#task-settings-status').click();
+  await page.locator('#poll-response-results').click();
+  await expect(page.locator('#poll-results-summary')).toContainText('1 responded; 0 awaiting response');
 });

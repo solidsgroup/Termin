@@ -899,7 +899,7 @@
         }
         var allowsMultiple = !!meta.poll_allows_multiple;
         var canRespond = !!taskData.can_respond;
-        var canAddOptions = canRespond && poll.response_mode !== "custom" && !!(meta.poll_allow_voter_options || poll.allow_voter_options);
+        var canAddOptions = canRespond && !!(meta.poll_allow_voter_options || poll.allow_voter_options);
         if (pollQuestionEl) {
           pollQuestionEl.textContent = taskData.title || "Poll";
         }
@@ -908,7 +908,7 @@
         }
         if (pollNoteEl) {
           if (canRespond) {
-            pollNoteEl.textContent = (poll.response_mode === "custom" ? "Choose a response for each item. Answer all items to complete the poll." : (allowsMultiple ? "Select one or more options." : "Select one option."))
+            pollNoteEl.textContent = (poll.response_mode === "custom" ? window.TerminPollResponses.instructions(poll.row_selection) : (allowsMultiple ? "Select one or more options." : "Select one option."))
               + (canAddOptions ? " You may also add a new option." : "");
           } else if (meta.poll_closed || poll.closed) {
             pollNoteEl.textContent = "This poll is closed to new responses.";
@@ -920,7 +920,7 @@
         }
         if (pollClearEl) pollClearEl.disabled = !canRespond;
         if (pollSaveEl) pollSaveEl.disabled = !canRespond;
-        if (pollAddOptionEl) pollAddOptionEl.hidden = !canAddOptions;
+        if (pollAddOptionEl) pollAddOptionEl.hidden = !canAddOptions || poll.response_mode === "custom";
         if (pollNewOptionEl) pollNewOptionEl.disabled = !canAddOptions;
         var incompleteAssignees = meta.poll_results_visible && Array.isArray(meta.poll_incomplete_assignees)
           ? meta.poll_incomplete_assignees
@@ -934,7 +934,10 @@
         }
         var options = Array.isArray(poll.options) ? poll.options : [];
         if (poll.response_mode === "custom") {
-          pollOptionsEl.innerHTML = window.TerminPollResponses.render(poll, meta, canRespond);
+          pollOptionsEl.innerHTML = window.TerminPollResponses.render(poll, meta, canRespond, canAddOptions, function (itemId, choiceId) {
+            const responders = (resultsByOptionId[itemId] || []).filter(person => person.response_option_id === choiceId);
+            return responders.length ? '<span class="poll-response-responders">' + responders.map(renderResponderAvatar).join("") + '</span>' : '';
+          });
         } else if (!options.length) {
           pollOptionsEl.innerHTML = '<div class="footer-note">No poll options configured yet.</div>';
         } else {
@@ -1135,7 +1138,7 @@
           fetch("{{ url_for('ui.collaborator_portal', token=collaborator.access_token) }}/tasks/0/poll_response".replace("/0/poll_response", "/" + activePollTask.id + "/poll_response"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ option_ids: selectedOptionIds, new_option_label: newOptionLabel, answers: window.TerminPollResponses.answers(pollOptionsEl) }),
+            body: JSON.stringify(window.TerminPollResponses.payload(pollOptionsEl, selectedOptionIds, newOptionLabel)),
           })
             .then((res) => res.json().catch(() => ({})))
             .then((result) => {

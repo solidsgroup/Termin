@@ -129,6 +129,9 @@ def normalize_poll_response_options(value) -> list[dict]:
 def _normalize_poll_meta(value) -> dict:
     poll = value if isinstance(value, dict) else {}
     response_mode = "custom" if poll.get("response_mode") == "custom" else "checkbox"
+    row_selection = poll.get("row_selection", "all")
+    if row_selection not in ("all", "single", "multiple"):
+        row_selection = "all"
     response_options = normalize_poll_response_options(poll.get("response_options"))
     question = str(poll.get("question") or "").strip()
     allows_multiple = bool(poll.get("allows_multiple"))
@@ -202,6 +205,7 @@ def _normalize_poll_meta(value) -> dict:
             )
     return {
         "response_mode": response_mode,
+        "row_selection": row_selection,
         "response_options": response_options,
         "question": question,
         "allows_multiple": allows_multiple,
