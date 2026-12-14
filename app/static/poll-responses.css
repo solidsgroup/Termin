@@ -44,9 +44,15 @@
 .discussion-emoji-menu.is-poll-icon-picker .discussion-emoji-option { padding: 4px 6px; min-height: 28px; }
 .poll-response-options { gap: 0; }
 .poll-response-option { padding: 6px 8px; border-radius: 3px; }
-#task-settings-poll-editor > .discussion-setting-field.is-inline {
-  display: grid; grid-template-columns: 100px minmax(0, 1fr); align-items: center; gap: 6px;
+#task-settings-poll-editor > :is(.discussion-setting-field.is-inline, .discussion-setting-group--relationship) {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr);
+  column-gap: 8px;
 }
+#task-settings-poll-editor > .discussion-setting-field.is-inline { align-items: center; }
+#task-settings-poll-editor .discussion-poll-checkbox { margin: 0; }
+#task-settings-poll-editor .discussion-poll-checkbox input { flex: none; width: 1em; height: 1em; padding: 0; }
+.poll-vote-grid [data-poll-suggestion-label] { box-sizing: border-box; min-width: 0; width: 100%; }
 #task-settings-poll-editor > .discussion-setting-field.is-inline > .discussion-setting-label { margin: 0; font-size: .7rem; }
 #task-settings-poll-editor > .discussion-setting-field.is-inline > input,
 #task-settings-poll-editor > .discussion-setting-field.is-inline > select { width: 100%; min-width: 0; min-height: 28px; padding: 4px 6px; border-radius: 4px; font-size: .8rem; }

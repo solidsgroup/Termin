@@ -757,6 +757,7 @@ def _task_summary(task: Task | None) -> dict | None:
         "poll": {
             "question": str(poll_raw.get("question") or "").strip(),
             "response_mode": poll_raw.get("response_mode", "checkbox"),
+            "row_selection": poll_raw.get("row_selection", "all"),
             "response_options": list(poll_raw.get("response_options") or []),
             "allows_multiple": bool(poll_raw.get("allows_multiple")),
             "allow_voter_options": bool(poll_raw.get("allow_voter_options")),
@@ -926,6 +927,7 @@ def _serialize_task_data(
         "poll": {
             "question": str(poll_raw.get("question") or "").strip(),
             "response_mode": poll_raw.get("response_mode", "checkbox"),
+            "row_selection": poll_raw.get("row_selection", "all"),
             "response_options": list(poll_raw.get("response_options") or []),
             "allows_multiple": bool(poll_raw.get("allows_multiple")),
             "allow_voter_options": bool(poll_raw.get("allow_voter_options")),

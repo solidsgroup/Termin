@@ -1540,6 +1540,35 @@
             <option value="single">Single option</option><option value="checkbox">Checkbox</option><option value="custom">Custom Options</option>
           </select>
         </div>
+        <div class="discussion-setting-field is-inline" hidden>
+          <label class="discussion-setting-label discussion-setting-label--row" for="task-settings-poll-row-selection">Rows to answer</label>
+          <select id="task-settings-poll-row-selection">
+            <option value="all">Every row</option>
+            <option value="single">One row</option>
+            <option value="multiple">One or more rows</option>
+          </select>
+        </div>
+        <div class="discussion-setting-field is-inline">
+          <label class="discussion-setting-label discussion-setting-label--row" for="task-settings-poll-voter-options">Suggestions</label>
+          <label class="discussion-poll-checkbox">
+            <input id="task-settings-poll-voter-options" type="checkbox" />
+            <span>Allow participants to add options while voting</span>
+          </label>
+        </div>
+        <div class="discussion-setting-field is-inline">
+          <label class="discussion-setting-label discussion-setting-label--row" for="task-settings-poll-closed">Accepting</label>
+          <label class="discussion-poll-checkbox">
+            <input id="task-settings-poll-closed" type="checkbox" />
+            <span>Close this poll to new responses</span>
+          </label>
+        </div>
+        <div class="discussion-setting-field is-inline">
+          <label class="discussion-setting-label discussion-setting-label--row" for="task-settings-poll-results-visibility">Results</label>
+          <select id="task-settings-poll-results-visibility" aria-label="Poll results visibility">
+            <option value="everyone">Everyone</option>
+            <option value="creator">Creator only</option>
+          </select>
+        </div>
         <section id="poll-choice-editor" class="poll-choice-editor" aria-label="Custom responses" hidden>
           <div class="poll-choice-table-heading"><span>Icon</span><span>Response</span><span>Palette</span><span>Color</span><span></span></div>
           <div id="poll-choice-editor-list" class="poll-choice-editor-list"></div>
@@ -1550,27 +1579,6 @@
           </div>
           <p role="alert" class="poll-choice-editor-error" id="poll-choice-editor-error"></p>
         </section>
-        <div class="discussion-setting-field is-inline">
-          <span class="discussion-setting-label discussion-setting-label--row">Suggestions</span>
-          <label class="discussion-poll-checkbox">
-            <input id="task-settings-poll-voter-options" type="checkbox" />
-            <span>Allow participants to add options while voting</span>
-          </label>
-        </div>
-        <div class="discussion-setting-field is-inline">
-          <span class="discussion-setting-label discussion-setting-label--row">Accepting</span>
-          <label class="discussion-poll-checkbox">
-            <input id="task-settings-poll-closed" type="checkbox" />
-            <span>Close this poll to new responses</span>
-          </label>
-        </div>
-        <div class="discussion-setting-field is-inline">
-          <span class="discussion-setting-label discussion-setting-label--row">Results</span>
-          <select id="task-settings-poll-results-visibility" aria-label="Poll results visibility">
-            <option value="everyone">Everyone</option>
-            <option value="creator">Creator only</option>
-          </select>
-        </div>
         <div class="discussion-setting-group discussion-setting-group--relationship">
           <span class="discussion-setting-label discussion-setting-label--row">Options</span>
           <div class="discussion-poll-options">
@@ -15425,6 +15433,7 @@
         return { id: optionId, label: label };
       }).filter(Boolean);
       return {
+        row_selection: source.row_selection || "all",
         response_mode: source.response_mode === "custom" ? "custom" : "checkbox",
         response_options: Array.isArray(source.response_options) ? source.response_options.map(function (choice) { return Object.assign({}, choice); }) : [],
         question: String(source.question || "").trim(),
@@ -18881,6 +18890,7 @@
     }
 
     var pollResponseModeEl = document.getElementById("task-settings-poll-response-mode");
+    var pollRowSelectionEl = document.getElementById("task-settings-poll-row-selection");
     var pollChoiceEditor = document.getElementById("poll-choice-editor");
     var pollChoiceDraft = [];
     var pollChoiceTaskId = null;
@@ -18912,8 +18922,13 @@
       document.getElementById("poll-choice-editor-error").textContent = "";
       renderPollChoiceEditor();
       pollChoiceEditor.hidden = false;
-      taskSettingsPollVoterOptionsEl.closest(".discussion-setting-field").hidden = true;
     }
+    pollRowSelectionEl.addEventListener("change", function () {
+      const poll = taskPollConfig(currentTaskData);
+      poll.row_selection = pollRowSelectionEl.value;
+      currentTaskData = Object.assign({}, currentTaskData, {poll: poll});
+      schedulePollSettingsPersist();
+    });
     pollResponseModeEl.addEventListener("change", function () {
       if (pollResponseModeEl.value === "custom") {
         openPollChoiceEditor();
@@ -19069,6 +19084,10 @@
       var poll = taskPollConfig(currentTaskData || {});
       var pollStatus = taskStatusMeta(currentTaskData || {});
       var pollHasResponses = !!pollStatus.poll_has_responses;
+      pollRowSelectionEl.closest(".discussion-setting-field").hidden = poll.response_mode !== "custom";
+      pollRowSelectionEl.value = poll.row_selection;
+      pollRowSelectionEl.disabled = !!locked || taskType !== "poll";
+      pollRowSelectionEl.querySelector('[value="single"]').disabled = !!pollStatus.poll_has_multirow_response;
       if (pollResponseModeEl) {
         pollResponseModeEl.value = poll.response_mode === "custom" ? "custom" : (poll.allows_multiple ? "checkbox" : "single");
         pollResponseModeEl.disabled = !!locked || taskType !== "poll" || pollHasResponses;
@@ -19081,7 +19100,6 @@
         }
         if (pollChoiceDirty) pollResponseModeEl.value = "custom";
         pollChoiceEditor.querySelectorAll("input, select, button").forEach(function (input) { input.disabled = !!locked || taskType !== "poll"; });
-        taskSettingsPollVoterOptionsEl.closest(".discussion-setting-field").hidden = poll.response_mode === "custom";
       }
       if (taskSettingsTypeEl) {
         taskSettingsTypeEl.value = taskType;
@@ -19136,6 +19154,7 @@
       }
       return normalizeTaskPollConfig({
         response_mode: taskPollConfig(currentTaskData).response_mode,
+        row_selection: taskPollConfig(currentTaskData).row_selection,
         response_options: taskPollConfig(currentTaskData).response_options,
         question: taskPollConfig(currentTaskData).question,
         allows_multiple: taskPollConfig(currentTaskData).allows_multiple,
@@ -19394,6 +19413,7 @@
         poll_allows_multiple: !!meta.poll_allows_multiple,
         poll_allow_voter_options: !!meta.poll_allow_voter_options,
         poll_has_responses: !!meta.poll_has_responses,
+        poll_has_multirow_response: !!meta.poll_has_multirow_response,
         poll_closed: !!meta.poll_closed,
         poll_question: String(meta.poll_question || ""),
         poll_results_visibility: String(meta.poll_results_visibility || "everyone"),
@@ -19824,7 +19844,7 @@
           selected.add(key);
           answers.set(key, person.response_option_id);
           answeredCounts.set(key, (answeredCounts.get(key) || 0) + 1);
-          if (!customResponses || answeredCounts.get(key) === pollConfig.options.length) responded.add(key);
+          if (!customResponses || pollConfig.row_selection !== "all" || answeredCounts.get(key) === pollConfig.options.length) responded.add(key);
         });
         selectedByOption.set(String(option.id), selected);
         answerByOption.set(String(option.id), answers);
@@ -19872,7 +19892,7 @@
           columns.map(function (column) {
             var selected = row.selected.has(column.key);
             var customChoice = choicesById.get(row.answers.get(column.key));
-            var status = customResponses ? (customChoice ? customChoice.choice.label : "Awaiting response")
+            var status = customResponses ? (customChoice ? customChoice.choice.label : responded.has(column.key) ? "Not selected" : "Awaiting response")
               : selected ? "Selected" : responded.has(column.key) ? "Not selected" : "Awaiting response";
             return '<td data-poll-results-person="' + escapeHtml(column.key) + '" data-poll-results-column="' + escapeHtml(column.key) + '" class="poll-results-cell' + (selected ? ' is-selected' : '') +
               '" aria-label="' + escapeHtml(status) + '" title="' + escapeHtml(status) + '">' +
@@ -20007,7 +20027,7 @@
       var allowsMultiple = !!meta.poll_allows_multiple;
       var pollClosed = !!(meta.poll_closed || poll.closed);
       var canRespond = !!meta.viewer_can_set && !pollClosed && !taskStatusBlockedByPrereq(task || {});
-      var canAddOptions = canRespond && poll.response_mode !== "custom" && !!(meta.poll_allow_voter_options || poll.allow_voter_options);
+      var canAddOptions = canRespond && !!(meta.poll_allow_voter_options || poll.allow_voter_options);
       var resultsVisible = !!meta.poll_results_visible;
       pollResultsTrigger.hidden = !resultsVisible;
       var optionResultsById = {};
@@ -20025,7 +20045,7 @@
       }
       if (pollResponseNoteEl) {
         if (canRespond) {
-          pollResponseNoteEl.textContent = (poll.response_mode === "custom" ? "Choose a response for each item. All items must be answered to complete the poll." : (allowsMultiple ? "Select one or more options." : "Select one option."))
+          pollResponseNoteEl.textContent = (poll.response_mode === "custom" ? window.TerminPollResponses.instructions(poll.row_selection) : (allowsMultiple ? "Select one or more options." : "Select one option."))
             + (canAddOptions ? " You may also add a new option." : "")
             + (resultsVisible ? "" : " Results are visible to the creator only.");
         } else if (pollClosed) {
@@ -20043,7 +20063,7 @@
         pollResponseSaveEl.disabled = !canRespond;
       }
       if (pollResponseAddOptionEl) {
-        pollResponseAddOptionEl.hidden = !canAddOptions;
+        pollResponseAddOptionEl.hidden = !canAddOptions || poll.response_mode === "custom";
       }
       if (pollResponseNewOptionEl) {
         pollResponseNewOptionEl.disabled = !canAddOptions;
@@ -20063,7 +20083,7 @@
         }).join("");
       }
       if (poll.response_mode === "custom") {
-        pollResponseOptionsEl.innerHTML = window.TerminPollResponses.render(poll, meta, canRespond);
+        pollResponseOptionsEl.innerHTML = window.TerminPollResponses.render(poll, meta, canRespond, canAddOptions);
       } else if (!poll.options.length) {
         pollResponseOptionsEl.innerHTML = '<div class="footer-note">No poll options configured yet.</div>';
       } else {
@@ -20110,17 +20130,13 @@
     }
     window.__openTaskPollDialog = openTaskPollDialog;
 
-    function saveTaskPollResponse(task, optionIds, newOptionLabel, answers) {
+    function saveTaskPollResponse(task, payload) {
       if (!task || !task.id) return Promise.reject(new Error("Task missing"));
       return fetch("/api/tasks/" + task.id + "/poll_response", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          answers: answers,
-          option_ids: Array.isArray(optionIds) ? optionIds : [],
-          new_option_label: String(newOptionLabel || "").trim(),
-        }),
+        body: JSON.stringify(payload),
       })
         .then(function (res) {
           return res.json().catch(function () { return {}; }).then(function (data) {
@@ -27567,7 +27583,7 @@
         }).filter(Boolean);
         var newOptionLabel = pollResponseNewOptionEl ? String(pollResponseNewOptionEl.value || "").trim() : "";
         pollResponseSaveEl.disabled = true;
-        saveTaskPollResponse(activePollDialogTask, selectedOptionIds, newOptionLabel, window.TerminPollResponses.answers(pollResponseOptionsEl))
+        saveTaskPollResponse(activePollDialogTask, window.TerminPollResponses.payload(pollResponseOptionsEl, selectedOptionIds, newOptionLabel))
           .then(function (task) {
             if (!task || !task.id) return;
             mergeDashboardTask(task);
@@ -27579,7 +27595,7 @@
             closeTaskPollDialog();
           })
           .catch(function (error) {
-            console.error("saveTaskPollResponse failed", error);
+            if (pollResponseNoteEl) pollResponseNoteEl.textContent = error.message || "Could not save poll response.";
           })
           .finally(function () {
             if (pollResponseSaveEl) {

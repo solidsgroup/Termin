@@ -3620,6 +3620,8 @@ def collaborator_task_poll_response(token: str, task_id: int):
         option_ids=option_ids,
         new_option_label=new_option_label,
         answers=request_payload.get("answers"),
+        new_option_response_id=request_payload.get("new_option_response_id"),
+        new_options=request_payload.get("new_options"),
     )
     if error or poll_payload is None:
         return {"error": error or "Unable to save poll response"}, 409

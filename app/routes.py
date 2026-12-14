@@ -541,6 +541,10 @@ def _task_poll_change_descriptions(old_poll: dict | None, new_poll: dict | None)
     if old_allows_multiple != new_allows_multiple:
         changes.append("enabled multiple selections for the poll" if new_allows_multiple else "disabled multiple selections for the poll")
 
+    if new_normalized["response_mode"] == "custom" and old_normalized["row_selection"] != new_normalized["row_selection"]:
+        labels = {"single": "one row", "multiple": "one or more rows", "all": "every row"}
+        changes.append("changed the poll to accept answers for " + labels[new_normalized["row_selection"]])
+
     old_allow_voter_options = bool(old_normalized.get("allow_voter_options"))
     new_allow_voter_options = bool(new_normalized.get("allow_voter_options"))
     if old_allow_voter_options != new_allow_voter_options:
@@ -1397,6 +1401,7 @@ def _task_poll(task: Task) -> dict:
     poll = _normalize_task_poll_payload((meta or {}).get("poll"))
     return {
         "response_mode": poll["response_mode"],
+        "row_selection": poll["row_selection"],
         "response_options": poll["response_options"],
         "question": str(poll.get("question") or "").strip(),
         "allows_multiple": bool(poll.get("allows_multiple")),
@@ -1439,6 +1444,8 @@ def _set_task_poll(task: Task, poll_raw) -> tuple[bool, str | None]:
     meta = dict(info_payload.get("meta") or {})
     existing_poll = _normalize_task_poll_payload(meta.get("poll"))
     normalized_poll = _normalize_task_poll_payload(poll_raw)
+    if isinstance(poll_raw, dict) and "row_selection" not in poll_raw and normalized_poll["response_mode"] == "custom":
+        normalized_poll["row_selection"] = existing_poll["row_selection"]
     existing_responses = list(existing_poll.get("responses") or [])
     voted_option_ids = {
         str(option_id or "").strip()
@@ -1469,6 +1476,9 @@ def _set_task_poll(task: Task, poll_raw) -> tuple[bool, str | None]:
         return False, "Response mode cannot be changed after responses have been submitted"
     if normalized_poll["response_mode"] == "custom" and not normalized_poll["response_options"]:
         return False, "Add at least one custom response option"
+    if normalized_poll["response_mode"] == "custom" and normalized_poll["row_selection"] == "single":
+        if any(len(row.get("answers", {})) > 1 for row in existing_responses):
+            return False, "Some voters have already answered more than one row"
     used_choices = {value for row in existing_responses for value in (row.get("answers") or {}).values()}
     if not used_choices.issubset({choice["id"] for choice in normalized_poll["response_options"]}):
         return False, "Response options that have been used cannot be removed"
@@ -1489,6 +1499,8 @@ def _set_task_poll_response(
     option_ids=None,
     new_option_label: str | None = None,
     answers=None,
+    new_option_response_id=None,
+    new_options=None,
 ) -> tuple[dict | None, str | None]:
     info_payload = load_info_payload(task.info, task.link)
     meta = dict(info_payload.get("meta") or {})
@@ -1502,51 +1514,64 @@ def _set_task_poll_response(
                 continue
             if normalized_option_id not in normalized_option_ids:
                 normalized_option_ids.append(normalized_option_id)
-    normalized_new_option_label = str(new_option_label or "").strip()
-    if len(normalized_new_option_label) > 200:
-        return None, "Poll options must be 200 characters or fewer"
-    if normalized_new_option_label:
-        if not poll_payload.get("allow_voter_options"):
-            return None, "This poll does not allow participants to add options"
-        matching_option = next(
-            (
-                option
-                for option in list(poll_payload.get("options") or [])
-                if str(option.get("label") or "").strip().casefold() == normalized_new_option_label.casefold()
-            ),
-            None,
-        )
-        if matching_option:
-            new_option_id = str(matching_option.get("id") or "").strip()
-        else:
-            if len(list(poll_payload.get("options") or [])) >= 100:
-                return None, "This poll has reached the maximum number of options"
-            new_option_id = secrets.token_hex(4)
-            while new_option_id in valid_option_ids:
-                new_option_id = secrets.token_hex(4)
-            poll_payload["options"].append({"id": new_option_id, "label": normalized_new_option_label})
-            valid_option_ids.add(new_option_id)
-        if poll_payload.get("allows_multiple"):
-            if new_option_id not in normalized_option_ids:
-                normalized_option_ids.append(new_option_id)
-        else:
-            normalized_option_ids = [new_option_id]
-    if not poll_payload.get("allows_multiple") and len(normalized_option_ids) > 1:
-        normalized_option_ids = normalized_option_ids[:1]
+    custom = poll_payload["response_mode"] == "custom"
+    suggestions = []
+    if new_options is not None:
+        if not custom or not isinstance(new_options, list) or len(new_options) > 100:
+            return None, "Invalid poll suggestions"
+        suggestions = list(new_options)
+    if new_option_label or new_option_response_id is not None:
+        suggestions.append({"label": new_option_label, "response_id": new_option_response_id})
+    if suggestions and not poll_payload["allow_voter_options"]:
+        return None, "This poll does not allow participants to add options"
+    single_row = custom and poll_payload["row_selection"] == "single"
+    if single_row and len(suggestions) > 1:
+        return None, "Suggest one row at a time in this poll"
+
     normalized_answers = {}
-    if poll_payload["response_mode"] == "custom":
+    valid_choices = {choice["id"] for choice in poll_payload["response_options"]}
+    if custom:
         if not isinstance(answers, dict):
             return None, "Custom polls require an answer map"
-        valid_choices = {choice["id"] for choice in poll_payload["response_options"]}
-        if any(key not in valid_option_ids or value not in valid_choices for key, value in answers.items()
-               if isinstance(value, str)):
+        if any(key not in valid_option_ids or not isinstance(value, str) or value not in valid_choices
+               for key, value in answers.items()):
             return None, "Unknown poll item or response option"
-        if any(not isinstance(value, str) for value in answers.values()):
-            return None, "Invalid response option"
-        if normalized_new_option_label:
-            return None, "Add scheduling items in poll settings before responding"
         normalized_answers = dict(answers)
+
+    ids_by_label = {opt["label"].casefold(): opt["id"] for opt in reversed(poll_payload["options"])}
+    for suggestion in suggestions:
+        if not isinstance(suggestion, dict) or not isinstance(suggestion.get("label"), str):
+            return None, "Each suggestion needs a label"
+        label = suggestion["label"].strip()
+        if not label or len(label) > 200:
+            return None, "Poll options must have between 1 and 200 characters"
+        option_id = ids_by_label.get(label.casefold())
+        if not option_id:
+            if len(poll_payload["options"]) >= 100:
+                return None, "This poll has reached the maximum number of options"
+            option_id = secrets.token_hex(4)
+            while option_id in valid_option_ids:
+                option_id = secrets.token_hex(4)
+            poll_payload["options"].append({"id": option_id, "label": label})
+            ids_by_label[label.casefold()] = option_id
+            valid_option_ids.add(option_id)
+        if custom:
+            choice = suggestion.get("response_id")
+            if choice is not None:
+                if not isinstance(choice, str) or choice not in valid_choices:
+                    return None, "Invalid response for the suggested option"
+                normalized_answers[option_id] = choice
+        elif not poll_payload["allows_multiple"]:
+            normalized_option_ids = [option_id]
+        elif option_id not in normalized_option_ids:
+            normalized_option_ids.append(option_id)
+
+    if custom:
+        if single_row and len(normalized_answers) > 1:
+            return None, "Choose only one row in this poll"
         normalized_option_ids = list(normalized_answers)
+    elif not poll_payload["allows_multiple"]:
+        normalized_option_ids = normalized_option_ids[:1]
     normalized_email = str(email or "").strip().lower()
     next_responses = []
     matched = False
@@ -2975,9 +3000,8 @@ def create_task():
         ok, error = _set_task_start_date(task, "")
         if not ok:
             return {"error": error}, 400
-    normalized_poll = _normalize_task_poll_payload(poll)
     _set_task_type(task, task_type)
-    ok, error = _set_task_poll(task, normalized_poll)
+    ok, error = _set_task_poll(task, poll)
     if not ok:
         return {"error": error}, 409
     if assignee_email:
@@ -3194,8 +3218,7 @@ def update_task(task_id: int):
         if not ok:
             return {"error": error}, 400
     if poll is not None:
-        normalized_poll = _normalize_task_poll_payload(poll)
-        ok, error = _set_task_poll(task, normalized_poll)
+        ok, error = _set_task_poll(task, poll)
         if not ok:
             return {"error": error}, 409
         if task_type is not None:
@@ -6936,6 +6959,8 @@ def save_task_poll_response(task_id: int):
         option_ids=option_ids,
         new_option_label=new_option_label,
         answers=payload.get("answers"),
+        new_option_response_id=payload.get("new_option_response_id"),
+        new_options=payload.get("new_options"),
     )
     if error or poll_payload is None:
         return {"error": error or "Unable to save poll response"}, 409
