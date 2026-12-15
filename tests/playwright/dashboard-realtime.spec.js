@@ -5755,6 +5755,53 @@ test.describe('dashboard and realtime flows', () => {
     await steps.step('Open Todo on demand, then verify returning to the loaded Tree view stays responsive.', page);
   });
 
+  test('agent-created tasks appear in Todo with Tree already loaded', async ({ page, request }) => {
+    const state = await fetchSeedState(request);
+    await login(page, state.owner.email, state.owner.password);
+    const tokenResponse = await page.request.post('/account/mcp-tokens', {
+      form: { name: 'Playwright agent', access: 'write' },
+    });
+    expect(tokenResponse.ok()).toBeTruthy();
+    const token = (await tokenResponse.text()).match(/id="mcp-new-token" value="([^"]+)"/)?.[1];
+    expect(Boolean(token)).toBe(true);
+
+    await page.goto(`/tree/project/${state.project.id}`);
+    await waitForTreeProjectReady(page, state.project.id, state.task.id);
+    await page.locator('.view-switcher [data-dashboard-view-target="todo"]').click();
+    await page.waitForURL('**/todo');
+    await expect(page.locator(`.todo-item[data-task-id="${state.task.id}"]`)).toBeVisible();
+    await expect(page.locator(`[data-task-row-id="${state.task.id}"]`).first()).toBeAttached();
+    await waitForRealtimeSocketIfPresent(page);
+
+    let navigated = false;
+    page.on('framenavigated', frame => {
+      if (frame === page.mainFrame()) navigated = true;
+    });
+    const title = 'Task created by an agent';
+    const response = await request.post('/mcp', {
+      headers: { Authorization: `Bearer ${token}` },
+      data: {
+        jsonrpc: '2.0', id: 1, method: 'tools/call',
+        params: {
+          name: 'create_task',
+          arguments: {
+            project_id: state.project.id, group_id: state.group.id,
+            title, assignee_email: state.owner.email, due_mode: 'asap',
+          },
+        },
+      },
+    });
+    expect(response.ok()).toBeTruthy();
+    const { result } = await response.json();
+    expect(result.isError).toBe(false);
+    const { id } = JSON.parse(result.content[0].text);
+    const todoItem = page.locator(`.todo-item[data-task-id="${id}"]`);
+    await expect(todoItem).toBeVisible();
+    await expect(todoItem.locator('.todo-item-title')).toHaveText(title);
+    await expect(page.locator(`[data-task-row-id="${id}"]`).first()).toBeAttached();
+    expect(navigated).toBe(false);
+  });
+
   test('todo updates live when another user changes task title', async ({ browser, request }) => {
     const steps = createStepRecorder(test.info());
     await steps.tags(['socket', 'todo', 'title']);

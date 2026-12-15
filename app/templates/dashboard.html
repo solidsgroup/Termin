@@ -24521,8 +24521,15 @@
         });
     }
 
+    function removeTaskTableRowsLocal(taskId) {
+      document.querySelectorAll('[data-task-row-id="' + taskId + '"]').forEach(function (row) {
+        row.remove();
+      });
+    }
+
     function removeTaskRowsLocal(taskId) {
-      document.querySelectorAll('[data-task-row-id="' + taskId + '"], .todo-item[data-task-id="' + taskId + '"]').forEach(function (row) {
+      removeTaskTableRowsLocal(taskId);
+      document.querySelectorAll('.todo-item[data-task-id="' + taskId + '"]').forEach(function (row) {
         row.remove();
       });
       if (typeof window.__removeProjectGanttItemLocal === "function") {
@@ -25090,7 +25097,8 @@
       var table = findTaskTable(task.project_id, task.group_id);
       if (!table) return false;
       if (typeof window.__insertTaskRow !== "function") return false;
-      removeTaskRowsLocal(task.id);
+      // A loaded Tree table and Todo can coexist; replace only the table rows.
+      removeTaskTableRowsLocal(task.id);
       var row = window.__insertTaskRow(
         table,
         task.id,
