@@ -61,6 +61,9 @@ class Config:
     SESSION_REFRESH_EACH_REQUEST = True
     PERMANENT_SESSION_LIFETIME = timedelta(days=int(_env("PERMANENT_SESSION_DAYS", "45")))
 
+    # Sites whose apps may sign in to the MCP server with OAuth
+    MCP_OAUTH_CLIENT_HOSTS = _env("MCP_OAUTH_CLIENT_HOSTS", "claude.ai,chatgpt.com")
+
     # Mail delivery
     MAIL_PROVIDER = _env("MAIL_PROVIDER", "smtp")
     GOOGLE_SERVICE_ACCOUNT_FILE = _env("GOOGLE_SERVICE_ACCOUNT_FILE")

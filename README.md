@@ -67,10 +67,30 @@ Notes:
 - The test runner starts its own local app server; you do not need to run `python3 app.py` separately.
 - Run the tests from the activated `.venv` so the test server can import the Flask app and its Python dependencies.
 
+## Connecting AI assistants (MCP)
+Termin has an [MCP](https://modelcontextprotocol.io) server at `https://<your-termin-host>/mcp`. Add it to your assistant, sign in to Termin, and choose read-only or read and write.
+
+| Assistant | Setup |
+| --- | --- |
+| ChatGPT (web) | [Plugins](https://chatgpt.com/plugins) > **+** > **Add custom MCP server**, with OAuth. Needs a Business, Enterprise or Edu workspace; an admin may have to add it. |
+| Codex, ChatGPT desktop | `codex mcp add termin --url <url>`, then `codex mcp login termin` if Termin doesn't open |
+| Claude | **Connectors** > **Add custom connector**, with OAuth. On Team and Enterprise plans, an owner adds it first. |
+| Claude Code | `claude mcp add --transport http termin <url>`, then `claude mcp login termin` |
+| Other clients, scripts | Create a token in **Settings > AI assistants** and send it as `Authorization: Bearer <token>` |
+
+Assistants act as you, with your permissions and under your name. They can read and edit tasks, assign people and comment, but can't delete, share projects or invite people. Disconnect them in **Settings > AI assistants**.
+
+Task listings return `next_offset`; pass it as `offset` with the same filters until it is null to retrieve all pages. Listings are live, so concurrent edits can change page boundaries.
+
+OAuth refresh tokens rotate on every use. Reusing a consumed token disconnects that entire grant (including its current access token), so clients must serialize refresh requests and reconnect after replay detection.
+
+Web assistants need Termin on a public HTTPS address that matches `PUBLIC_BASE_URL`. Run the tests with `python -m unittest tests.test_mcp tests.test_mcp_oauth tests.test_mcp_migration`.
+
 ## Environment Variables
 - `SECRET_KEY`
 - `DATABASE_URL` (default: `sqlite:///instance/app.db`)
-- `PUBLIC_BASE_URL` (for links, notifications)
+- `PUBLIC_BASE_URL` (for links, notifications, MCP sign-in)
+- `MCP_OAUTH_CLIENT_HOSTS` (default: `claude.ai,chatgpt.com`; sites whose apps may sign in to the MCP server)
 - OAuth credentials: `GOOGLE_CLIENT_ID`/`SECRET`, `GITHUB_CLIENT_ID`/`SECRET`, `MICROSOFT_CLIENT_ID`/`SECRET`
 - `GOOGLE_WEBHOOK_SECRET`
 - Mail settings: `MAIL_PROVIDER`, `MAIL_FROM_EMAIL`, `MAIL_FROM_NAME`, `SMTP_*`

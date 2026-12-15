@@ -1,4 +1,5 @@
 from datetime import date, datetime
+import secrets
 from sqlalchemy.orm import deferred, validates
 
 from app.extensions import db
@@ -77,6 +78,46 @@ class CalendarFeed(db.Model):
     token = db.Column(db.String(128), unique=True, nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+
+class McpToken(db.Model):
+    """Lets an MCP client act as a user: a personal token, or a client the user signed in to with OAuth."""
+    __tablename__ = "mcp_tokens"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    name = db.Column(db.String(100), nullable=False)
+    # SHA-256 of the token. The token itself is shown once and never stored.
+    token_hash = db.Column(db.String(64), nullable=False, unique=True, index=True)
+    can_write = db.Column(db.Boolean, nullable=False, default=False)
+    last_used_at = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    # Only set for OAuth clients. Personal tokens do not expire.
+    client_id = db.Column(db.String(500))
+    expires_at = db.Column(db.DateTime)
+    refresh_hash = db.Column(db.String(64), unique=True, index=True)
+    family_id = db.Column(db.String(64), unique=True, default=lambda: secrets.token_hex(32))
+
+
+class McpRefreshHistory(db.Model):
+    """Consumed refresh hashes retained for replay detection within a grant."""
+    __tablename__ = "mcp_refresh_history"
+    refresh_hash = db.Column(db.String(64), primary_key=True)
+    family_id = db.Column(db.String(64), db.ForeignKey("mcp_tokens.family_id", ondelete="CASCADE"), nullable=False, index=True)
+    client_id = db.Column(db.String(500), nullable=False)
+
+
+class McpAuthCode(db.Model):
+    """A one-time code that an OAuth client exchanges for an McpToken."""
+    __tablename__ = "mcp_auth_codes"
+    id = db.Column(db.Integer, primary_key=True)
+    code_hash = db.Column(db.String(64), nullable=False, unique=True, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    client_id = db.Column(db.String(500), nullable=False)
+    client_name = db.Column(db.String(100), nullable=False)
+    redirect_uri = db.Column(db.Text, nullable=False)
+    code_challenge = db.Column(db.String(43), nullable=False)
+    can_write = db.Column(db.Boolean, nullable=False, default=False)
+    expires_at = db.Column(db.DateTime, nullable=False)
 
 
 class EmailVerification(db.Model):

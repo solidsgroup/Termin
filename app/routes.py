@@ -2962,6 +2962,7 @@ def create_task():
         position=_next_task_position(project.id, group.id if group else None),
         title=title,
         description=payload.get("description"),
+        description_format=_coerce_description_format(payload.get("description_format"), "plain") or "plain",
         info=normalize_info_payload(payload.get("info"), payload.get("link")),
         due_at=None,
         owner_calendar_opt_in=project.default_owner_calendar_opt_in,

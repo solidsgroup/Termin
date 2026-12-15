@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="auth-page">
+  <div class="auth-card">
+    <div class="auth-card-header">
+      <div class="auth-eyebrow">Termin</div>
+      {% if error %}
+        <h2>Can't connect this app</h2>
+      {% else %}
+        <h2>Connect {{ client.name }} to Termin?</h2>
+        <p class="footer-note">{{ client.name }} ({{ client.host }}) will act as you, {{ user.email }}. It can reach everything you can, and anything it changes or posts appears under your name.</p>
+      {% endif %}
+    </div>
+    {% if error %}
+      <div class="auth-error" role="alert">{{ error }}</div>
+      <div style="margin-top: 16px;">
+        <a class="btn auth-submit" href="{{ url_for('ui.account', section='mcp') }}">Open settings</a>
+      </div>
+    {% else %}
+      <form method="post" class="auth-form">
+        <input type="hidden" name="form_key" value="{{ form_key }}" />
+        <div class="auth-field">
+          <label for="mcp-access">Access</label>
+          <select id="mcp-access" name="access">
+            <option value="read">Read only</option>
+            <option value="write">Read and write</option>
+          </select>
+        </div>
+        <p class="footer-note">
+          {% if on_this_computer %}
+            You will return to an app on this computer. Only allow this if you just started connecting {{ client.name }} yourself.
+          {% else %}
+            You will return to {{ redirect_host }}.
+          {% endif %}
+          You can disconnect it at any time in Settings.
+        </p>
+        <button class="btn auth-submit" type="submit" name="decision" value="allow">Allow</button>
+        <button class="btn secondary auth-submit" type="submit" name="decision" value="deny">Cancel</button>
+      </form>
+      <p class="footer-note" style="margin-top: 14px;">Not {{ user.email }}? <a href="{{ url_for('auth.logout') }}">Sign out</a>, then connect again.</p>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}
