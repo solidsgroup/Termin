@@ -5,14 +5,13 @@ someone is. Here it is the OAuth *provider*: it tells apps such as ChatGPT and
 Claude who someone is and gives them a token for /mcp. The person signs in to
 Termin as usual, so every existing login method works.
 
-This follows the MCP authorization spec. An app identifies itself with the URL
-of a public JSON document describing it (a "Client ID Metadata Document"), so
-there are no client accounts or secrets to manage. Only documents on the sites
-in MCP_OAUTH_CLIENT_HOSTS are accepted. Other apps can use a personal token.
+ChatGPT and Claude identify themselves using Client ID Metadata Documents on
+sites in MCP_OAUTH_CLIENT_HOSTS. Gemini can use a pre-registered OAuth client.
+Other apps can use a personal token.
 """
 import re
 import secrets
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import unquote_plus, urlencode, urlsplit
 
 from flask import Blueprint, current_app, jsonify, make_response, redirect, render_template, request, session, url_for
 import requests
@@ -27,6 +26,10 @@ CLIENT_FETCH_TIMEOUT = 5
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 LOOPBACK_PORT = re.compile(r"^(http://(?:localhost|127\.0\.0\.1|\[::1\])):\d{1,5}(?=/)")
 CODE_CHALLENGE = re.compile(r"[A-Za-z0-9_-]{43}")
+GEMINI_CLIENT_ID = "termin-gemini"
+GEMINI_REDIRECT_URI = re.compile(
+    r"https://oauth-redirect(?:-sandbox|-test)?\.googleusercontent\.com/[ra]/[A-Za-z0-9][A-Za-z0-9._~-]*"
+)
 
 
 class ClientError(Exception):
@@ -34,6 +37,24 @@ class ClientError(Exception):
 
 
 # --- Discovery ---------------------------------------------------------------
+
+
+def _configured_values(name: str) -> list[str]:
+    return [value.strip() for value in (current_app.config.get(name) or "").split(",") if value.strip()]
+
+
+def _gemini_redirect_uris() -> list[str]:
+    if not current_app.config.get("MCP_GEMINI_CLIENT_SECRET"):
+        return []
+    return [uri for uri in _configured_values("MCP_GEMINI_REDIRECT_URIS") if GEMINI_REDIRECT_URI.fullmatch(uri)]
+
+
+@mcp_oauth_bp.get("/.well-known/google-connected-apps")
+def google_connected_apps_verification():
+    tokens = _configured_values("MCP_GOOGLE_VERIFICATION_TOKENS")
+    if not tokens:
+        return {"error": "Google Connected Apps verification is not configured"}, 404
+    return jsonify({"verification_tokens": tokens})
 
 
 @mcp_oauth_bp.get("/.well-known/oauth-protected-resource")
@@ -50,6 +71,9 @@ def protected_resource_metadata():
 @mcp_oauth_bp.get("/.well-known/oauth-authorization-server")
 def authorization_server_metadata():
     issuer = public_base_url()
+    auth_methods = ["none"]
+    if _gemini_redirect_uris():
+        auth_methods += ["client_secret_post", "client_secret_basic"]
     return jsonify({
         "issuer": issuer,
         "authorization_endpoint": issuer + url_for("mcp_oauth.authorize"),
@@ -57,7 +81,8 @@ def authorization_server_metadata():
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
-        "token_endpoint_auth_methods_supported": ["none"],
+        "token_endpoint_auth_methods_supported": auth_methods,
+        "scopes_supported": ["read", "write"],
         "client_id_metadata_document_supported": True,
         "authorization_response_iss_parameter_supported": True,
     })
@@ -76,7 +101,12 @@ def _wrong_resource(values) -> bool:
 
 
 def _fetch_client(client_id: str) -> dict:
-    """Return the app's name and redirect addresses from its metadata document."""
+    """Resolve a pre-registered client or load its public metadata document."""
+    if client_id == GEMINI_CLIENT_ID:
+        if redirect_uris := _gemini_redirect_uris():
+            return {"name": "Gemini", "host": "gemini.google.com", "redirect_uris": redirect_uris}
+        raise ClientError("Gemini sign-in is not configured for this Termin server.")
+
     allowed_hosts = {host.strip() for host in current_app.config["MCP_OAUTH_CLIENT_HOSTS"].split(",") if host.strip()}
     try:
         url = urlsplit(client_id)
@@ -191,6 +221,26 @@ def authorize():
 def token():
     form = request.form
     client_id, grant_type = form.get("client_id", ""), form.get("grant_type")
+    secret = form.get("client_secret", "")
+    auth = request.authorization
+    basic = auth is not None and auth.type == "basic"
+    if basic:
+        basic_client_id = unquote_plus(auth.username or "")
+        if (
+            basic_client_id != GEMINI_CLIENT_ID or (client_id and client_id != basic_client_id)
+            or "client_secret" in form
+        ):
+            return _invalid_client(basic=True)
+        client_id, secret = basic_client_id, unquote_plus(auth.password or "")
+
+    if client_id == GEMINI_CLIENT_ID:
+        redirect_uris = _gemini_redirect_uris()
+        expected = current_app.config.get("MCP_GEMINI_CLIENT_SECRET") or ""
+        if not redirect_uris or not secrets.compare_digest(secret.encode(), expected.encode()):
+            return _invalid_client(basic=basic)
+        if grant_type == "authorization_code" and form.get("redirect_uri") not in redirect_uris:
+            return _token_response({"error": "invalid_grant"})
+
     if _wrong_resource(form):
         body = {"error": "invalid_target"}
     elif grant_type == "authorization_code":
@@ -204,7 +254,18 @@ def token():
         body = refresh_oauth_token(form.get("refresh_token", ""), client_id=client_id)
     else:
         body = {"error": "unsupported_grant_type"}
-    body = body or {"error": "invalid_grant"}
+    return _token_response(body or {"error": "invalid_grant"})
+
+
+def _invalid_client(*, basic: bool):
+    response = _token_response({"error": "invalid_client"})
+    if basic:
+        response.status_code = 401
+        response.headers["WWW-Authenticate"] = 'Basic realm="Termin OAuth"'
+    return response
+
+
+def _token_response(body: dict):
     response = jsonify(body)
     response.status_code = 400 if "error" in body else 200
     response.headers["Cache-Control"] = "no-store"

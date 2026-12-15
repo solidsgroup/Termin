@@ -63,6 +63,9 @@ class Config:
 
     # Sites whose apps may sign in to the MCP server with OAuth
     MCP_OAUTH_CLIENT_HOSTS = _env("MCP_OAUTH_CLIENT_HOSTS", "claude.ai,chatgpt.com")
+    MCP_GEMINI_CLIENT_SECRET = _env("MCP_GEMINI_CLIENT_SECRET")
+    MCP_GEMINI_REDIRECT_URIS = _env("MCP_GEMINI_REDIRECT_URIS", "")
+    MCP_GOOGLE_VERIFICATION_TOKENS = _env("MCP_GOOGLE_VERIFICATION_TOKENS", "")
 
     # Mail delivery
     MAIL_PROVIDER = _env("MAIL_PROVIDER", "smtp")

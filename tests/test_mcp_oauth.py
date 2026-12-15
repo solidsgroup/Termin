@@ -1,4 +1,4 @@
-from base64 import urlsafe_b64encode
+from base64 import b64encode, urlsafe_b64encode
 from datetime import datetime, timedelta
 from hashlib import sha256
 import unittest
@@ -34,6 +34,11 @@ LOCAL_APP = {
     "client_name": "Claude Code",
     "redirect_uris": ["http://localhost/callback", "http://127.0.0.1/callback"],
 }
+GEMINI_APP = {
+    "client_id": "termin-gemini",
+    "redirect_uris": ["https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-test-termin_solids_group"],
+}
+GEMINI_SECRET = "gemini-test-secret"
 
 
 def fake_get(url, **kwargs):
@@ -117,6 +122,83 @@ class McpOAuthTestCase(unittest.TestCase):
         self.assertEqual(server["issuer"], ISSUER)
         self.assertEqual(server["authorization_endpoint"], ISSUER + "/oauth/authorize")
         self.assertEqual(server["token_endpoint"], ISSUER + "/oauth/token")
+
+    def test_google_connected_apps_verification_is_opt_in(self):
+        path = "/.well-known/google-connected-apps"
+        self.assertEqual(self.client.get(path).status_code, 404)
+        with patch.dict(self.app.config, MCP_GOOGLE_VERIFICATION_TOKENS="workspace-one, workspace-two"):
+            response = self.client.get(path)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json, {"verification_tokens": ["workspace-one", "workspace-two"]})
+
+    def test_gemini_requires_configuration_and_exact_google_redirect(self):
+        self.login(self.client, self.owner_id)
+        self.assertEqual(self.client.get(self.authorize_url(GEMINI_APP)).status_code, 400)
+        configured = ",".join([
+            *GEMINI_APP["redirect_uris"],
+            "https://oauth-redirect.googleusercontent.com/r/*",
+            "https://oauth-redirect.googleusercontent.com@elsewhere.example/r/abc",
+            "https://elsewhere.example/r/abc",
+        ])
+        with patch.dict(self.app.config, MCP_GEMINI_CLIENT_SECRET=GEMINI_SECRET, MCP_GEMINI_REDIRECT_URIS=configured):
+            page = self.client.get(self.authorize_url(GEMINI_APP))
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("Connect Gemini to Termin", page.text)
+            for uri in (
+                "https://oauth-redirect.googleusercontent.com/r/other-app",
+                GEMINI_APP["redirect_uris"][0] + "?other=1",
+                "https://oauth-redirect.googleusercontent.com/r/*",
+                "https://oauth-redirect.googleusercontent.com@elsewhere.example/r/abc",
+                "https://elsewhere.example/r/abc",
+            ):
+                with self.subTest(uri=uri):
+                    response = self.client.get(self.authorize_url(GEMINI_APP, redirect_uri=uri))
+                    self.assertEqual(response.status_code, 400)
+                    self.assertNotIn("Location", response.headers)
+        self.fetch.assert_not_called()
+
+    def test_gemini_oauth_requires_client_secret_at_exchange_and_refresh(self):
+        self.login(self.client, self.owner_id)
+        with patch.dict(self.app.config, MCP_GEMINI_CLIENT_SECRET=GEMINI_SECRET,
+                        MCP_GEMINI_REDIRECT_URIS=GEMINI_APP["redirect_uris"][0]):
+            server = self.client.get("/.well-known/oauth-authorization-server").json
+            self.assertEqual(server["token_endpoint_auth_methods_supported"],
+                             ["none", "client_secret_post", "client_secret_basic"])
+            code = self.answer(self.authorize_url(GEMINI_APP))["code"]
+            for secret in ("", "wrong", "\u2603"):
+                response = self.redeem(code, GEMINI_APP, client_secret=secret)
+                self.assertEqual(response.json, {"error": "invalid_client"})
+            # A valid secret is not a substitute for PKCE.
+            response = self.redeem(code, GEMINI_APP, client_secret=GEMINI_SECRET, code_verifier="x" * 64)
+            self.assertEqual(response.json, {"error": "invalid_grant"})
+            code = self.answer(self.authorize_url(GEMINI_APP))["code"]
+            response = self.redeem(code, GEMINI_APP, client_secret=GEMINI_SECRET)
+            self.assertEqual(response.status_code, 200)
+            tokens = response.json
+            self.assertEqual(tokens["scope"], "read")
+            self.assertIn("list_tasks", self.mcp_tools(tokens["access_token"]))
+            self.assertNotIn("create_task", self.mcp_tools(tokens["access_token"]))
+            self.assertEqual(self.refresh(tokens["refresh_token"], GEMINI_APP).json, {"error": "invalid_client"})
+
+            refresh = {"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"]}
+            authorization = "Basic " + b64encode(f"{GEMINI_APP['client_id']}:{GEMINI_SECRET}".encode()).decode()
+            response = self.client.post("/oauth/token", data=refresh, headers={"Authorization": authorization})
+            self.assertEqual(response.status_code, 200)
+            successor = response.json
+            self.assertNotEqual(successor["refresh_token"], tokens["refresh_token"])
+            self.assertIsNotNone(self.mcp_tools(successor["access_token"]))
+            self.assertEqual(self.refresh(tokens["refresh_token"], GEMINI_APP).json, {"error": "invalid_client"})
+            self.assertIsNotNone(self.mcp_tools(successor["access_token"]))
+            self.assertEqual(self.post_token(**refresh, client_id=GEMINI_APP["client_id"],
+                                             client_secret=GEMINI_SECRET).json, {"error": "invalid_grant"})
+            self.assertIsNone(self.mcp_tools(successor["access_token"]))
+
+            code = self.answer(self.authorize_url(GEMINI_APP), access="write")["code"]
+            write_tokens = self.redeem(code, GEMINI_APP, client_secret=GEMINI_SECRET).json
+            self.assertEqual(write_tokens["scope"], "read write")
+            self.assertIn("create_task", self.mcp_tools(write_tokens["access_token"]))
+            # A configured Gemini client does not change the public CIMD flow.
+            self.assertIsNotNone(self.mcp_tools(self.connect()["access_token"]))
 
     def test_signing_in_and_connecting(self):
         with self.app.app_context():

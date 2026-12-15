@@ -99,6 +99,7 @@ class McpTestCase(unittest.TestCase):
             self.assertEqual(result["protocolVersion"], expected)
         self.assertEqual(result["capabilities"], {"tools": {}})
         self.assertIn("owner@example.com", result["instructions"])
+        self.assertIn("rather than trying to automate the Termin website", result["instructions"])
         self.assertEqual(self.rpc("ping")["result"], {})
         response = self.post({"jsonrpc": "2.0", "method": "notifications/initialized"})
         self.assertEqual((response.status_code, response.data), (202, b""))

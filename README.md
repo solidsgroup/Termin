@@ -76,6 +76,7 @@ Termin has an [MCP](https://modelcontextprotocol.io) server at `https://<your-te
 | Codex, ChatGPT desktop | `codex mcp add termin --url <url>`, then `codex mcp login termin` if Termin doesn't open |
 | Claude | **Connectors** > **Add custom connector**, with OAuth. On Team and Enterprise plans, an owner adds it first. |
 | Claude Code | `claude mcp add --transport http termin <url>`, then `claude mcp login termin` |
+| Gemini (web) | Add a custom app with the MCP URL and the pre-registered OAuth credentials below. |
 | Other clients, scripts | Create a token in **Settings > AI assistants** and send it as `Authorization: Bearer <token>` |
 
 Assistants act as you, with your permissions and under your name. They can read and edit tasks, assign people and comment, but can't delete, share projects or invite people. Disconnect them in **Settings > AI assistants**.
@@ -86,11 +87,23 @@ OAuth refresh tokens rotate on every use. Reusing a consumed token disconnects t
 
 Web assistants need Termin on a public HTTPS address that matches `PUBLIC_BASE_URL`. Run the tests with `python -m unittest tests.test_mcp tests.test_mcp_oauth tests.test_mcp_migration`.
 
+### Gemini web setup
+
+Use a [Gemini custom app](https://developers.google.com/connected-apps/mcp/dev-mode/usage) to test the connection before publishing it. In Google Connected Console, select **User-delegated (Authorization Code)** and **Pre-registered** credentials. In Gemini Developer Mode, use **Manual Client Registration**. Both use Termin's OAuth server, not the Google Cloud client credentials used for signing into Termin.
+
+1. Set `MCP_GEMINI_CLIENT_SECRET` in the Termin service environment to a fresh random secret (for example, generate one with `openssl rand -hex 32`). Enter the same secret in Gemini, with client ID `termin-gemini`. Don't commit the secret.
+2. Set `MCP_GEMINI_REDIRECT_URIS` to the exact app-specific HTTPS callback URLs provided by Google, comma-separated. For Google Connected Console, copy the URLs from **Server auth credentials**. If testing a custom app directly, use the `redirect_uri` sent to Termin's authorization page. Wildcards are not accepted.
+3. Use `https://<your-termin-host>/mcp` as the MCP server URL. If Gemini asks for explicit OAuth endpoints, use `https://<your-termin-host>/oauth/authorize` and `https://<your-termin-host>/oauth/token`. Keep PKCE enabled. Sign into Termin, select read-only for the first test, then ask Gemini to list your Termin projects.
+
+If the [Connected Console requests domain verification](https://developers.google.com/connected-apps/gpc/perform-the-steps#step_3_enter_your_mcp_endpoint_and_verify_domain_ownership), set `MCP_GOOGLE_VERIFICATION_TOKENS` to the comma-separated values from the challenge file's `verification_tokens` array. Termin serves these as JSON at `/.well-known/google-connected-apps`. This setting is separate from the OAuth secret.
+
 ## Environment Variables
 - `SECRET_KEY`
 - `DATABASE_URL` (default: `sqlite:///instance/app.db`)
 - `PUBLIC_BASE_URL` (for links, notifications, MCP sign-in)
 - `MCP_OAUTH_CLIENT_HOSTS` (default: `claude.ai,chatgpt.com`; sites whose apps may sign in to the MCP server)
+- `MCP_GEMINI_CLIENT_SECRET`, `MCP_GEMINI_REDIRECT_URIS` (optional Gemini OAuth client)
+- `MCP_GOOGLE_VERIFICATION_TOKENS` (optional Google Connected Console domain verification)
 - OAuth credentials: `GOOGLE_CLIENT_ID`/`SECRET`, `GITHUB_CLIENT_ID`/`SECRET`, `MICROSOFT_CLIENT_ID`/`SECRET`
 - `GOOGLE_WEBHOOK_SECRET`
 - Mail settings: `MAIL_PROVIDER`, `MAIL_FROM_EMAIL`, `MAIL_FROM_NAME`, `SMTP_*`
