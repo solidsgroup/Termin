@@ -68,33 +68,19 @@ Notes:
 - Run the tests from the activated `.venv` so the test server can import the Flask app and its Python dependencies.
 
 ## Connecting AI assistants (MCP)
-Termin includes a [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp`, so ChatGPT, Codex, Claude, Claude Code and other MCP clients can read and update your tasks.
+Termin has an [MCP](https://modelcontextprotocol.io) server at `https://<your-termin-host>/mcp`. Add it to your assistant, sign in to Termin, and choose read-only or read and write.
 
-Add `https://<your-termin-host>/mcp` to your assistant. It opens Termin, where you sign in as usual (Google, GitHub, Microsoft or password) and choose **Read only** or **Read and write**.
-
-| Assistant | How to add Termin |
+| Assistant | Setup |
 | --- | --- |
-| ChatGPT (web) | [Plugins](https://chatgpt.com/plugins) > **+** > **Add custom MCP server**, with OAuth. Needs a Business, Enterprise or Edu workspace, where an admin may have to add it. |
-| Codex CLI, IDE extension, ChatGPT desktop | `codex mcp add termin --url https://<your-termin-host>/mcp`. If it doesn't open Termin by itself, run `codex mcp login termin`. |
-| Claude (web, desktop, mobile) | **Connectors** > **Add custom connector**, with OAuth. On Team and Enterprise plans an owner adds it once, then each person connects. |
-| Claude Code | `claude mcp add --transport http termin https://<your-termin-host>/mcp`, then `claude mcp login termin` |
+| ChatGPT (web) | [Plugins](https://chatgpt.com/plugins) > **+** > **Add custom MCP server**, with OAuth. Needs a Business, Enterprise or Edu workspace; an admin may have to add it. |
+| Codex, ChatGPT desktop | `codex mcp add termin --url <url>`, then `codex mcp login termin` if Termin doesn't open |
+| Claude | **Connectors** > **Add custom connector**, with OAuth. On Team and Enterprise plans, an owner adds it first. |
+| Claude Code | `claude mcp add --transport http termin <url>`, then `claude mcp login termin` |
+| Other clients, scripts | Create a token in **Settings > AI assistants** and send it as `Authorization: Bearer <token>` |
 
-Web and mobile assistants connect from their vendor's servers, so Termin must be reachable from the public internet over HTTPS.
+Assistants act as you, with your permissions and under your name. They can read and edit tasks, assign people and comment, but can't delete, share projects or invite people. Disconnect them in **Settings > AI assistants**.
 
-**Other clients and scripts:** create an access token under **Settings > AI assistants** and send it as the header `Authorization: Bearer <token>`. The token is shown once and works until you revoke it.
-
-The assistant acts as you. It sees what you can see, and its changes and comments appear under your name and notify people as usual. Disconnect it at any time under **Settings > AI assistants**.
-
-| Access | Tools |
-| --- | --- |
-| Read | `list_projects`, `list_tasks`, `search`, `get_task`, `list_project_members`, `list_notifications` |
-| Write | `create_task`, `update_task`, `set_task_status`, `add_comment`, `assign_task` |
-
-There are no tools for deleting, sharing projects or inviting people. The server supports MCP protocol versions 2025-06-18 and 2025-11-25.
-
-For sign-in, Termin is its own OAuth provider (`app/mcp_oauth.py`). The existing Google, GitHub and Microsoft setup needs no changes. Apps identify themselves with a [Client ID Metadata Document](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization), and only those hosted on `MCP_OAUTH_CLIENT_HOSTS` are accepted. `PUBLIC_BASE_URL` must be the address people use for Termin.
-
-The Python tests for this run with `python -m unittest tests.test_mcp tests.test_mcp_oauth`.
+Web assistants need Termin on a public HTTPS address that matches `PUBLIC_BASE_URL`. Run the tests with `python -m unittest tests.test_mcp tests.test_mcp_oauth`.
 
 ## Environment Variables
 - `SECRET_KEY`
