@@ -80,7 +80,11 @@ Termin has an [MCP](https://modelcontextprotocol.io) server at `https://<your-te
 
 Assistants act as you, with your permissions and under your name. They can read and edit tasks, assign people and comment, but can't delete, share projects or invite people. Disconnect them in **Settings > AI assistants**.
 
-Web assistants need Termin on a public HTTPS address that matches `PUBLIC_BASE_URL`. Run the tests with `python -m unittest tests.test_mcp tests.test_mcp_oauth`.
+Task listings return `next_offset`; pass it as `offset` with the same filters until it is null to retrieve all pages. Listings are live, so concurrent edits can change page boundaries.
+
+OAuth refresh tokens rotate on every use. Reusing a consumed token disconnects that entire grant (including its current access token), so clients must serialize refresh requests and reconnect after replay detection.
+
+Web assistants need Termin on a public HTTPS address that matches `PUBLIC_BASE_URL`. Run the tests with `python -m unittest tests.test_mcp tests.test_mcp_oauth tests.test_mcp_migration`.
 
 ## Environment Variables
 - `SECRET_KEY`

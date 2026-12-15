@@ -44,7 +44,7 @@ from app.identity import (
     set_primary_user_email,
 )
 from app.info_utils import load_info_payload, normalize_info_payload, save_uploaded_file
-from app.mcp_tokens import create_mcp_token
+from app.mcp_tokens import create_mcp_token, revoke_mcp_tokens
 from app.notification_preferences import (
     GENERAL_NOTIFICATION_DEFINITIONS,
     NOTIFICATION_EVENT_DEFINITIONS,
@@ -2665,7 +2665,7 @@ def create_account_mcp_token():
 @ui_bp.post("/account/mcp-tokens/<int:token_id>/revoke")
 @login_required
 def revoke_account_mcp_token(token_id: int):
-    McpToken.query.filter_by(id=token_id, user_id=current_user().id).delete()
+    revoke_mcp_tokens(McpToken.query.filter_by(id=token_id, user_id=current_user().id))
     db.session.commit()
     return redirect(url_for("ui.account", section="mcp"))
 

@@ -9,7 +9,7 @@ from app.extensions import db
 from app.identity import merge_users
 from app.mcp import TOOLS
 from app.mcp_tokens import create_mcp_token
-from app.models import Assignment, DiscussionEvent, Group, McpToken, ProjectMember, Task, TaskNotification, TaskPrerequisite, User
+from app.models import Assignment, DiscussionEvent, Group, McpToken, Project, ProjectMember, Task, TaskNotification, TaskPrerequisite, User
 
 
 _Base = dashboard_tests.DashboardRealtimeTestCase.__dict__
@@ -71,6 +71,25 @@ class McpTestCase(unittest.TestCase):
 
     def new_task(self, title="Draft paper", **arguments):
         return self.call("create_task", project_id=self.project_id, title=title, **arguments)
+
+    def test_task_pagination_exceeds_page_limit(self):
+        with self.app.app_context():
+            project = db.session.get(Project, self.project_id)
+            owner = db.session.get(User, self.owner_id)
+            expected = {self.create_task(project, f"Paged task {i}", creator=owner).id for i in range(205)}
+        first = self.call("list_tasks", project_id=self.project_id, limit=200, status="all")
+        self.assertEqual((first["returned"], first["total_matching"], first["next_offset"]), (200, 205, 200))
+        second = self.call("list_tasks", project_id=self.project_id, limit=200, offset=first["next_offset"], status="all")
+        self.assertEqual(second["returned"], 5)
+        self.assertIsNone(second["next_offset"])
+        ids = [t["id"] for t in first["tasks"] + second["tasks"]]
+        self.assertEqual(len(set(ids)), 205)
+        self.assertEqual(set(ids), expected)
+        empty = self.call("list_tasks", project_id=self.project_id, offset=999)
+        self.assertEqual(empty["tasks"], [])
+        self.assertIsNone(empty["next_offset"])
+        self.fail_call("list_tasks", offset=-1)
+        self.fail_call("list_tasks", offset="200")
 
     # Protocol
 

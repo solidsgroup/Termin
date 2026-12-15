@@ -1,4 +1,5 @@
 from datetime import date, datetime
+import secrets
 from sqlalchemy.orm import deferred, validates
 
 from app.extensions import db
@@ -94,6 +95,15 @@ class McpToken(db.Model):
     client_id = db.Column(db.String(500))
     expires_at = db.Column(db.DateTime)
     refresh_hash = db.Column(db.String(64), unique=True, index=True)
+    family_id = db.Column(db.String(64), unique=True, default=lambda: secrets.token_hex(32))
+
+
+class McpRefreshHistory(db.Model):
+    """Consumed refresh hashes retained for replay detection within a grant."""
+    __tablename__ = "mcp_refresh_history"
+    refresh_hash = db.Column(db.String(64), primary_key=True)
+    family_id = db.Column(db.String(64), db.ForeignKey("mcp_tokens.family_id", ondelete="CASCADE"), nullable=False, index=True)
+    client_id = db.Column(db.String(500), nullable=False)
 
 
 class McpAuthCode(db.Model):

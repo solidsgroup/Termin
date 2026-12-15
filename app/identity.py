@@ -6,6 +6,7 @@ import secrets
 from sqlalchemy import or_
 
 from app.extensions import db
+from app.mcp_tokens import revoke_mcp_tokens
 from app.models import Assignment, CalendarAccount, CollaboratorProfile, EmailVerification, ExternalIdentity, GroupMember, McpAuthCode, McpToken, Project, ProjectMember, User, UserEmail
 
 
@@ -312,7 +313,7 @@ def merge_users(*, target_user: User, source_user: User) -> None:
 
     # Tokens were granted for the source account only, so they do not carry over.
     McpAuthCode.query.filter_by(user_id=source_user.id).delete()
-    McpToken.query.filter_by(user_id=source_user.id).delete()
+    revoke_mcp_tokens(McpToken.query.filter_by(user_id=source_user.id))
 
     ensure_primary_user_email(target_user)
     source_aliases = list_user_emails(source_user.id)

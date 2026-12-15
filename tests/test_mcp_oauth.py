@@ -2,6 +2,9 @@ from base64 import urlsafe_b64encode
 from datetime import datetime, timedelta
 from hashlib import sha256
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from sqlalchemy import event
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -10,7 +13,7 @@ from werkzeug.security import generate_password_hash
 from tests import test_mcp
 from app.extensions import db
 from app.identity import merge_users
-from app.models import McpAuthCode, McpToken, User
+from app.models import McpAuthCode, McpRefreshHistory, McpToken, User
 
 
 _Base = test_mcp.McpTestCase.__dict__
@@ -254,12 +257,69 @@ class McpOAuthTestCase(unittest.TestCase):
         second = self.refresh(first["refresh_token"]).json
         self.assertEqual(second["scope"], "read write")
         self.assertIn("create_task", self.mcp_tools(second["access_token"]))
-        self.assertEqual(self.refresh(first["refresh_token"]).json, {"error": "invalid_grant"})
         self.assertIsNone(self.mcp_tools(second["refresh_token"]))
         with self.app.app_context():
             McpToken.query.filter(McpToken.client_id.isnot(None)).update({"expires_at": datetime.utcnow() - timedelta(days=91)})
             db.session.commit()
         self.assertEqual(self.refresh(second["refresh_token"]).status_code, 400)
+
+    def test_disconnect_removes_refresh_history(self):
+        first = self.connect()
+        successor = self.refresh(first["refresh_token"]).json
+        with self.app.app_context():
+            token_id = McpToken.query.filter(McpToken.client_id.isnot(None)).one().id
+            self.assertEqual(McpRefreshHistory.query.count(), 1)
+        self.client.post(f"/account/mcp-tokens/{token_id}/revoke")
+        with self.app.app_context():
+            self.assertEqual(McpRefreshHistory.query.count(), 0)
+        self.assertIsNone(self.mcp_tools(successor["access_token"]))
+        self.assertEqual(self.refresh(successor["refresh_token"]).status_code, 400)
+
+    def test_concurrent_refresh_revokes_winning_successor(self):
+        first = self.connect("write")
+        barrier = Barrier(2)
+        with self.app.app_context():
+            engine = db.engine
+
+        def before_update(conn, cursor, statement, parameters, context, executemany):
+            if statement.startswith("UPDATE mcp_tokens SET") and "refresh_hash" in statement:
+                barrier.wait(timeout=10)
+
+        def refresh():
+            with self.app.test_client() as client:
+                return client.post("/oauth/token", data={
+                    "grant_type": "refresh_token", "refresh_token": first["refresh_token"],
+                    "client_id": WEB_APP["client_id"],
+                })
+
+        event.listen(engine, "before_cursor_execute", before_update)
+        try:
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                responses = list(executor.map(lambda _: refresh(), range(2)))
+        finally:
+            event.remove(engine, "before_cursor_execute", before_update)
+        self.assertEqual(sorted(r.status_code for r in responses), [200, 400])
+        winner = next(r.json for r in responses if r.status_code == 200)
+        self.assertIsNone(self.mcp_tools(winner["access_token"]))
+        self.assertEqual(self.refresh(winner["refresh_token"]).status_code, 400)
+
+    def test_refresh_replay_revokes_entire_family_only(self):
+        first = self.connect("write")
+        unrelated = self.connect("read")
+        second = self.refresh(first["refresh_token"]).json
+        third = self.refresh(second["refresh_token"]).json
+        # Neither a wrong client nor a random token can revoke this grant.
+        self.assertEqual(self.refresh(first["refresh_token"], LOCAL_APP).status_code, 400)
+        self.assertEqual(self.refresh("unknown-token").status_code, 400)
+        self.assertIsNotNone(self.mcp_tools(third["access_token"]))
+        self.assertEqual(self.refresh(first["refresh_token"]).json, {"error": "invalid_grant"})
+        for tokens in (first, second, third):
+            self.assertIsNone(self.mcp_tools(tokens["access_token"]))
+            self.assertEqual(self.refresh(tokens["refresh_token"]).status_code, 400)
+        self.assertIsNotNone(self.mcp_tools(unrelated["access_token"]))
+        self.assertEqual(self.refresh(unrelated["refresh_token"]).status_code, 200)
+        # Personal access tokens are not affected.
+        self.assertIsNotNone(self.mcp_tools(self.token))
 
     def test_merging_accounts_cancels_pending_codes(self):
         self.login(self.client, self.owner_id)

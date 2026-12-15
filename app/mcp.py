@@ -188,14 +188,19 @@ def _list_tasks(user_id: int, args: dict) -> dict:
                 continue
         matches.append(task)
     limit = args.get("limit", 50)
+    offset = args.get("offset", 0)
     tasks = []
-    for task in matches[:limit]:
+    for task in matches[offset:offset + limit]:
         view = _task_view(task)
         view["project"] = entities["projects"][str(task["project_id"])]["display_name"]
         if task["group_id"]:
             view["group"] = (entities["groups"].get(str(task["group_id"])) or {}).get("name")
         tasks.append(_compact(view))
-    return {"total_matching": len(matches), "returned": len(tasks), "tasks": tasks}
+    next_offset = offset + len(tasks)
+    return {
+        "total_matching": len(matches), "returned": len(tasks), "tasks": tasks,
+        "next_offset": next_offset if next_offset < len(matches) else None,
+    }
 
 
 def _search(user_id: int, args: dict) -> dict:
@@ -415,7 +420,8 @@ TOOLS = {
     "list_tasks": Tool(
         "List tasks",
         "List tasks in due order: urgent and overdue first, undated last. Returns open tasks unless status says otherwise. "
-        "A 'blocked' task is open but waiting on prerequisites.",
+        "A 'blocked' task is open but waiting on prerequisites. Follow next_offset with the same filters until null; "
+        "the listing is live, so concurrent edits may change page boundaries.",
         _list_tasks,
         {
             "assigned_to_me": {"type": "boolean", "description": "Only tasks assigned to you."},
@@ -424,6 +430,7 @@ TOOLS = {
             "status": {"type": "string", "enum": ["open", "complete", "all"], "description": "Defaults to open."},
             "due_by": _text("Only tasks due on or before this date (YYYY-MM-DD), including overdue ones.", 10),
             "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Defaults to 50."},
+            "offset": {"type": "integer", "minimum": 0, "maximum": 2147483647, "description": "Defaults to 0. Use next_offset to fetch the next page."},
         },
     ),
     "search": Tool(
