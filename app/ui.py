@@ -7,7 +7,7 @@ from pathlib import Path
 import secrets
 import subprocess
 
-from flask import abort, Blueprint, Response, current_app, redirect, render_template, request, session, url_for
+from flask import abort, Blueprint, Response, current_app, make_response, redirect, render_template, request, session, url_for
 from sqlalchemy import func, or_
 from werkzeug.security import generate_password_hash
 
@@ -44,6 +44,7 @@ from app.identity import (
     set_primary_user_email,
 )
 from app.info_utils import load_info_payload, normalize_info_payload, save_uploaded_file
+from app.mcp_tokens import create_mcp_token
 from app.notification_preferences import (
     GENERAL_NOTIFICATION_DEFINITIONS,
     NOTIFICATION_EVENT_DEFINITIONS,
@@ -58,7 +59,7 @@ from app.notification_emailer import (
     normalize_notification_email_frequency,
     send_notification_digest_email,
 )
-from app.models import CalendarFeed, CollaboratorProfile, CollaboratorTaskRead, DevMailboxMessage, DiscussionEvent, Division, EmailVerification, ExternalIdentity, GitHubIssueLink, GitHubSyncState, GroupTemplate, GroupTemplateTask, Project, ProjectSidebarPreference, Task, Invite, Assignment, User, UserEmail, Group, ProjectMember, GroupMember, TaskComment, TaskCommentFigure, TaskNotification, TaskPrerequisite, UserDiscussionActivity
+from app.models import CalendarFeed, CollaboratorProfile, CollaboratorTaskRead, DevMailboxMessage, DiscussionEvent, Division, EmailVerification, ExternalIdentity, GitHubIssueLink, GitHubSyncState, GroupTemplate, GroupTemplateTask, McpToken, Project, ProjectSidebarPreference, Task, Invite, Assignment, User, UserEmail, Group, ProjectMember, GroupMember, TaskComment, TaskCommentFigure, TaskNotification, TaskPrerequisite, UserDiscussionActivity
 from app.models import TeamInvite, ProjectTeamShare
 from app.models import UserNotificationPreference
 from app.team_shares import accessible_project_ids_for_user, project_has_team_access
@@ -93,7 +94,7 @@ from app.sidebar_layout import (
     top_level_sidebar_items,
 )
 from app.task_status import effective_task_status_for_user, is_complete_task_status, set_task_collaborator_status, task_status_meta_map
-from app.utils import ALL_TIMEZONE_OPTIONS, COMMON_TIMEZONE_OPTIONS, current_user, display_name_for_user, normalize_user_timezone, to_user_timezone, user_timezone
+from app.utils import ALL_TIMEZONE_OPTIONS, COMMON_TIMEZONE_OPTIONS, current_user, display_name_for_user, normalize_user_timezone, public_base_url, to_user_timezone, user_timezone
 from app.web_push import active_web_push_subscriptions_for_user, public_web_push_config
 from app.themes import DEFAULT_THEME_NAME, THEME_DEFINITIONS, color_slot_from_palette, division_effective_color, normalize_theme_name, palette_color, theme_palette
 from app.utils import is_admin as user_is_admin
@@ -873,7 +874,7 @@ def _build_dashboard_viewer_maps(projects: list[Project]) -> tuple[dict[int, lis
     return project_viewers, group_viewers, user_map
 
 
-def _render_account_page(user: User, *, section: str = "emails", error: str | None = None, message: str | None = None):
+def _render_account_page(user: User, *, section: str = "emails", error: str | None = None, message: str | None = None, new_mcp_token: str | None = None):
     emails = list_user_emails(user.id)
     identities = list_external_identities(user.id)
     first_identity = identities[0] if identities else None
@@ -934,6 +935,9 @@ def _render_account_page(user: User, *, section: str = "emails", error: str | No
         web_push_config=web_push_config,
         web_push_subscriptions=web_push_subscriptions,
         group_templates=group_templates,
+        mcp_tokens=McpToken.query.filter_by(user_id=user.id).order_by(McpToken.created_at.desc(), McpToken.id.desc()).all(),
+        mcp_url=public_base_url() + url_for("mcp.mcp_endpoint"),
+        new_mcp_token=new_mcp_token,
         error=error,
         merge_message=message,
     )
@@ -2628,7 +2632,7 @@ def dev_mailbox():
 def account():
     user = current_user()
     section = (request.args.get("section") or "emails").strip().lower()
-    if section not in {"emails", "experience", "notifications", "templates"}:
+    if section not in {"emails", "experience", "notifications", "templates", "mcp"}:
         section = "emails"
     return _render_account_page(user, section=section)
 
@@ -2643,6 +2647,27 @@ def account_notifications():
 @login_required
 def account_templates():
     return _render_account_page(current_user(), section="templates")
+
+
+@ui_bp.post("/account/mcp-tokens")
+@login_required
+def create_account_mcp_token():
+    user = current_user()
+    name = (request.form.get("name") or "").strip()
+    if not name or len(name) > 100:
+        return _render_account_page(user, section="mcp", error="Name the token, using up to 100 characters.")
+    _, raw_token = create_mcp_token(user.id, name, can_write=request.form.get("access") == "write")
+    response = make_response(_render_account_page(user, section="mcp", new_mcp_token=raw_token))
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@ui_bp.post("/account/mcp-tokens/<int:token_id>/revoke")
+@login_required
+def revoke_account_mcp_token(token_id: int):
+    McpToken.query.filter_by(id=token_id, user_id=current_user().id).delete()
+    db.session.commit()
+    return redirect(url_for("ui.account", section="mcp"))
 
 
 @ui_bp.post("/account/experience")

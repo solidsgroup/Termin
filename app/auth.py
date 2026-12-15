@@ -31,6 +31,11 @@ def _establish_session(user_id: int) -> None:
     session["user_id"] = int(user_id)
 
 
+def _after_login_redirect():
+    """Return to the page that asked for the login, or open the dashboard."""
+    return redirect(session.pop("login_next", None) or url_for("ui.dashboard"))
+
+
 def _can_self_bootstrap_account(email: str | None) -> bool:
     return normalize_email(email) == OWNER_BOOTSTRAP_EMAIL
 
@@ -390,14 +395,14 @@ def login():
                 ensure_primary_user_email(user)
                 db.session.commit()
                 _establish_session(user.id)
-                return redirect(url_for("ui.dashboard"))
+                return _after_login_redirect()
         user = find_user_by_email(email)
         if not user or not user.password_hash or not check_password_hash(user.password_hash, password):
             error = "Invalid email or password."
         else:
             _establish_session(user.id)
             _accept_pending_team_invite_if_available(user)
-            return redirect(url_for("ui.dashboard"))
+            return _after_login_redirect()
 
     if session.get("collaborator_claim_token"):
         error = error or "Finish claiming your collaborator account by setting a password or linking an account."
@@ -555,7 +560,7 @@ def google_callback():
         scopes=token.get("scope"),
     )
 
-    return redirect(url_for("ui.dashboard"))
+    return _after_login_redirect()
 
 @auth_bp.get("/login/github")
 def login_github():
@@ -623,7 +628,7 @@ def github_callback():
     except ValueError as exc:
         return _provider_login_error(str(exc))
 
-    return redirect(url_for("ui.dashboard"))
+    return _after_login_redirect()
 
 
 @auth_bp.get("/login/microsoft")
@@ -687,7 +692,7 @@ def microsoft_callback():
     except ValueError as exc:
         return _microsoft_login_error(exc)
 
-    return redirect(url_for("ui.dashboard"))
+    return _after_login_redirect()
 
 
 @auth_bp.post("/account/identities/<int:identity_id>/unlink")

@@ -304,6 +304,10 @@
         <i class="fa-regular fa-clone" aria-hidden="true"></i>
         <span>Templates</span>
       </a>
+      <a class="admin-nav-link{% if account_section == 'mcp' %} active{% endif %}" href="{{ url_for('ui.account', section='mcp') }}">
+        <i class="fa-solid fa-plug" aria-hidden="true"></i>
+        <span>AI assistants</span>
+      </a>
     </nav>
   </aside>
   <section class="content admin-content">
@@ -328,6 +332,8 @@
           Experience
         {% elif account_section == 'templates' %}
           Templates
+        {% elif account_section == 'mcp' %}
+          AI assistants
         {% else %}
           Settings
         {% endif %}
@@ -1820,6 +1826,63 @@
           editors.forEach(bindTaskEditor);
         })();
       </script>
+    {% elif account_section == "mcp" %}
+      <div class="panel">
+        <h2>Connect an AI assistant</h2>
+        <p class="footer-note">Let an assistant such as ChatGPT, Codex, Claude or Claude Code use Termin as you. It can reach everything you can, and anything it changes or posts appears under your name.</p>
+        <label for="mcp-url" style="display: block; margin-top: 14px;">MCP server URL</label>
+        <input id="mcp-url" value="{{ mcp_url }}" readonly onfocus="this.select()" style="width: 100%; margin-top: 8px; font-family: monospace;" />
+        <p class="footer-note" style="margin-top: 10px;">In your assistant, add a custom connector or MCP server with this URL. If it asks how to sign in, choose OAuth. Termin then opens so you can sign in as usual and choose what the assistant may do.</p>
+      </div>
+
+      <div class="panel">
+        <h3>Connected</h3>
+        {% for token in mcp_tokens %}
+          <div class="account-email-row">
+            <div class="account-email-copy">
+              <div>{{ token.name }}</div>
+              <div class="footer-note">
+                {% if token.client_id %}Signed in{% else %}Access token{% endif %}
+                · {% if token.can_write %}read and write{% else %}read only{% endif %}
+                · added {{ format_user_datetime(token.created_at) }}
+                · {% if token.last_used_at %}last used {{ format_user_datetime(token.last_used_at) }}{% else %}never used{% endif %}
+              </div>
+            </div>
+            <div class="account-email-actions">
+              <form method="post" action="{{ url_for('ui.revoke_account_mcp_token', token_id=token.id) }}">
+                <button class="btn secondary" type="submit">{% if token.client_id %}Disconnect{% else %}Revoke{% endif %}</button>
+              </form>
+            </div>
+          </div>
+        {% else %}
+          <p class="footer-note">Nothing is connected yet.</p>
+        {% endfor %}
+      </div>
+
+      <div class="panel">
+        <h3>Access tokens</h3>
+        <p class="footer-note">For scripts and apps that can't sign in to Termin. Send the token in an <code>Authorization: Bearer</code> header. It works until you revoke it, so treat it like a password.</p>
+        {% if error %}
+          <p class="footer-note" style="color: var(--danger); margin-top: 10px;">{{ error }}</p>
+        {% endif %}
+        {% if new_mcp_token %}
+          <div style="margin-top: 14px;">
+            <label for="mcp-new-token">New token. Copy it now: it will not be shown again.</label>
+            <input id="mcp-new-token" value="{{ new_mcp_token }}" readonly onfocus="this.select()" autocomplete="off" style="width: 100%; margin-top: 8px; font-family: monospace;" />
+          </div>
+        {% endif %}
+        <form method="post" action="{{ url_for('ui.create_account_mcp_token') }}" style="margin-top: 14px;">
+          <label for="mcp-token-name">Create a token</label>
+          <div style="display: flex; gap: 10px; margin-top: 8px; flex-wrap: wrap;">
+            <input id="mcp-token-name" name="name" placeholder="What will use it?" maxlength="100" required style="flex: 1 1 220px;" />
+            <select name="access" aria-label="Access" style="flex: 0 1 180px;">
+              <option value="read">Read only</option>
+              <option value="write">Read and write</option>
+            </select>
+            <button class="btn" type="submit">Create token</button>
+          </div>
+        </form>
+      </div>
     {% elif account_section == "experience" %}
       <style>
         .theme-toggle {

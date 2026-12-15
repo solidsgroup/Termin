@@ -67,10 +67,40 @@ Notes:
 - The test runner starts its own local app server; you do not need to run `python3 app.py` separately.
 - Run the tests from the activated `.venv` so the test server can import the Flask app and its Python dependencies.
 
+## Connecting AI assistants (MCP)
+Termin includes a [Model Context Protocol](https://modelcontextprotocol.io) server at `/mcp`, so ChatGPT, Codex, Claude, Claude Code and other MCP clients can read and update your tasks.
+
+Add `https://<your-termin-host>/mcp` to your assistant. It opens Termin, where you sign in as usual (Google, GitHub, Microsoft or password) and choose **Read only** or **Read and write**.
+
+| Assistant | How to add Termin |
+| --- | --- |
+| ChatGPT (web) | [Plugins](https://chatgpt.com/plugins) > **+** > **Add custom MCP server**, with OAuth. Needs a Business, Enterprise or Edu workspace, where an admin may have to add it. |
+| Codex CLI, IDE extension, ChatGPT desktop | `codex mcp add termin --url https://<your-termin-host>/mcp`. If it doesn't open Termin by itself, run `codex mcp login termin`. |
+| Claude (web, desktop, mobile) | **Connectors** > **Add custom connector**, with OAuth. On Team and Enterprise plans an owner adds it once, then each person connects. |
+| Claude Code | `claude mcp add --transport http termin https://<your-termin-host>/mcp`, then `claude mcp login termin` |
+
+Web and mobile assistants connect from their vendor's servers, so Termin must be reachable from the public internet over HTTPS.
+
+**Other clients and scripts:** create an access token under **Settings > AI assistants** and send it as the header `Authorization: Bearer <token>`. The token is shown once and works until you revoke it.
+
+The assistant acts as you. It sees what you can see, and its changes and comments appear under your name and notify people as usual. Disconnect it at any time under **Settings > AI assistants**.
+
+| Access | Tools |
+| --- | --- |
+| Read | `list_projects`, `list_tasks`, `search`, `get_task`, `list_project_members`, `list_notifications` |
+| Write | `create_task`, `update_task`, `set_task_status`, `add_comment`, `assign_task` |
+
+There are no tools for deleting, sharing projects or inviting people. The server supports MCP protocol versions 2025-06-18 and 2025-11-25.
+
+For sign-in, Termin is its own OAuth provider (`app/mcp_oauth.py`). The existing Google, GitHub and Microsoft setup needs no changes. Apps identify themselves with a [Client ID Metadata Document](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization), and only those hosted on `MCP_OAUTH_CLIENT_HOSTS` are accepted. `PUBLIC_BASE_URL` must be the address people use for Termin.
+
+The Python tests for this run with `python -m unittest tests.test_mcp tests.test_mcp_oauth`.
+
 ## Environment Variables
 - `SECRET_KEY`
 - `DATABASE_URL` (default: `sqlite:///instance/app.db`)
-- `PUBLIC_BASE_URL` (for links, notifications)
+- `PUBLIC_BASE_URL` (for links, notifications, MCP sign-in)
+- `MCP_OAUTH_CLIENT_HOSTS` (default: `claude.ai,chatgpt.com`; sites whose apps may sign in to the MCP server)
 - OAuth credentials: `GOOGLE_CLIENT_ID`/`SECRET`, `GITHUB_CLIENT_ID`/`SECRET`, `MICROSOFT_CLIENT_ID`/`SECRET`
 - `GOOGLE_WEBHOOK_SECRET`
 - Mail settings: `MAIL_PROVIDER`, `MAIL_FROM_EMAIL`, `MAIL_FROM_NAME`, `SMTP_*`

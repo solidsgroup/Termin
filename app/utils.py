@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, available_timezones
 
-from flask import current_app, session
+from flask import current_app, request, session
 from app.models import ExternalIdentity, User, UserEmail
 
 
@@ -24,6 +24,11 @@ COMMON_TIMEZONE_OPTIONS = [
     "Australia/Sydney",
 ]
 ALL_TIMEZONE_OPTIONS = tuple(sorted(available_timezones()))
+
+
+def public_base_url() -> str:
+    """Termin's public address, without a trailing slash."""
+    return str(current_app.config.get("PUBLIC_BASE_URL") or request.host_url).rstrip("/")
 
 
 def current_user():

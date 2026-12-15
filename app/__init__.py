@@ -10,6 +10,8 @@ from app.config import Config
 from app.debug_tools import debug_console_enabled, debug_print, record_timing_event, recent_timing_events
 from app.extensions import db, migrate, socketio
 from app.favicon_cache import favicon_response_for_link
+from app.mcp import mcp_bp
+from app.mcp_oauth import mcp_oauth_bp
 from app.realtime import register_socket_handlers
 from app.routes import api_bp
 from app.auth import auth_bp
@@ -108,6 +110,8 @@ def create_app() -> Flask:
     app.register_blueprint(api_bp, url_prefix="/api")
     app.register_blueprint(auth_bp)
     app.register_blueprint(ui_bp)
+    app.register_blueprint(mcp_bp)
+    app.register_blueprint(mcp_oauth_bp)
     app.register_blueprint(google_webhooks_bp, url_prefix="/webhooks/google")
 
     @app.get("/health")
