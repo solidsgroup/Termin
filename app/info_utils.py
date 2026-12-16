@@ -96,6 +96,9 @@ def _normalize_google_drive_meta(value) -> dict:
         text = str(value.get(key) or "").strip()
         if text:
             google_drive[key] = text[:2048]
+    emails = value.get("assignee_emails")
+    if isinstance(emails, list) and emails:
+        google_drive["assignee_emails"] = [email for email in emails if isinstance(email, str)]
     if "resolved" in value:
         google_drive["resolved"] = bool(value.get("resolved"))
     return google_drive

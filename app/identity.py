@@ -18,17 +18,17 @@ def find_user_by_email(email: str | None) -> User | None:
     normalized = normalize_email(email)
     if not normalized:
         return None
-    alias = UserEmail.query.filter(UserEmail.email.ilike(normalized)).first()
+    alias = UserEmail.query.filter(db.func.lower(UserEmail.email) == normalized).first()
     if alias:
         return User.query.get(alias.user_id)
-    user = User.query.filter(User.email.ilike(normalized)).first()
+    user = User.query.filter(db.func.lower(User.email) == normalized).first()
     if user:
         return user
 
     identity_user_ids = [
         row.user_id
         for row in ExternalIdentity.query.with_entities(ExternalIdentity.user_id)
-        .filter(ExternalIdentity.email.ilike(normalized))
+        .filter(db.func.lower(ExternalIdentity.email) == normalized)
         .distinct()
         .limit(2)
         .all()

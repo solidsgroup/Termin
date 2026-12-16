@@ -2,7 +2,6 @@
 from io import BytesIO
 from hashlib import sha256
 import json
-import re
 from zipfile import ZipFile, BadZipFile
 import xml.etree.ElementTree as ET
 
@@ -12,7 +11,7 @@ W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 W14 = '{http://schemas.microsoft.com/office/word/2010/wordml}'
 W15 = '{http://schemas.microsoft.com/office/word/2012/wordml}'
 W16CID = '{http://schemas.microsoft.com/office/word/2016/wordml/cid}'
-_EMAIL_MENTION = re.compile(r"(?<![\w@])@([A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
+
 
 
 def read_docx_comments(content: bytes) -> list[dict]:
@@ -33,6 +32,8 @@ def read_docx_comments(content: bytes) -> list[dict]:
 
             root = part('word/comments.xml')
             if root is None:
+                if 'word/document.xml' not in archive.namelist():
+                    raise ValueError('Word document content is missing; existing tasks were preserved.')
                 return []
             if root.tag != W + 'comments':
                 raise ValueError('Unsupported Word comment XML; existing tasks were preserved.')
@@ -70,12 +71,6 @@ def read_docx_comments(content: bytes) -> list[dict]:
                     'author': {'displayName': node.get(W + 'author', '')},
                     'resolved': ext is not None and ext.get(W15 + 'done', '').lower() in {'1', 'true', 'on'},
                     'replies': [],
-                    # Office editing exports @email as text, without Drive's
-                    # structured assignment fields. Feed mentions through the
-                    # existing identity/alias resolver, not display-name matching.
-                    'mentionedEmailAddresses': sorted({
-                        match.rstrip('.').lower() for match in _EMAIL_MENTION.findall(text)
-                    }),
                 }
                 # Numeric Word IDs and paragraph IDs may be rewritten on save.
                 # Author + creation time survives renumbering and text edits.

@@ -3863,9 +3863,12 @@ def create_task_comment(task_id: int):
         exclude_user_id=user.id,
     )
 
-    queue_task_notifications(task, exclude_user_id=user.id, kind="comment", comment_id=comment.id)
+    actor = _task_notification_actor_payload(user)
+    queue_task_notifications(task, exclude_user_id=user.id, kind="comment", comment_id=comment.id, detail_payload=actor)
     for mentioned_user_id in sorted(mentioned_user_ids):
-        queue_user_notification(user_id=mentioned_user_id, kind="comment", task_id=task.id, comment_id=comment.id)
+        queue_user_notification(
+            user_id=mentioned_user_id, kind="comment", task_id=task.id, comment_id=comment.id, detail_payload=actor,
+        )
 
     db.session.commit()
     comment_count = TaskComment.query.filter_by(task_id=task.id).count()

@@ -30031,9 +30031,12 @@
           queueTreeProjectSnapshotRefresh(taskData.project_id, { id: taskData.project_id });
         }
         if (data.action === "deleted") {
-          removeDashboardTask(task.id);
-          removeTaskRowsLocal(task.id);
-          refreshDashboardHomeFromTodo();
+          if (typeof window.__updateCachedTreeSnapshotsForTask === "function") {
+            window.__updateCachedTreeSnapshotsForTask(task, { action: "deleted", oldProjectId: data.old_project_id });
+          }
+          delete recentTaskSnapshotCache[String(task.id)];
+          removeTaskLocal(task.id);
+          scheduleTaskDerivedViews();
           return;
         }
         if (data.action === "moved") {

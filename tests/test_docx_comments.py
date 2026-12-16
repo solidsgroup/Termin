@@ -90,7 +90,7 @@ class DocxCommentsTests(TestCase):
     def test_file_change_during_download_is_rejected(self):
         with patch('app.google_drive_sync._drive_get', side_effect=[
             {'mimeType': DOCX_MIME, 'version': '1'}, {'comments': []}, document(ROOT), {'version': '2'},
-        ]):
+        ] * 2):
             with self.assertRaisesRegex(GoogleDriveSyncError, 'changed during download'):
                 fetch_google_drive_file(SimpleNamespace(id=99), 'race-file-12345')
 
@@ -129,9 +129,11 @@ class DocxCommentsTests(TestCase):
         self.assertIn('table',result.comments[0].content)
         _docx_cache.clear()
 
-    def test_word_email_mentions_ignore_bare_addresses_and_reply_mentions(self):
+    def test_word_assignments_include_reply_mentions_and_ignore_bare_addresses(self):
         root = ROOT.replace('Fix the figure', '@FIRST@example.com, @first@example.com fix it; contact unrelated@example.com')
         reply = REPLY.replace('Done', '@second@example.com Done')
-        rows = read_docx_comments(document(root + reply, EXTENDED))
-        self.assertEqual(rows[0]['mentionedEmailAddresses'], ['first@example.com'])
-        self.assertEqual(rows[0]['replies'][0]['mentionedEmailAddresses'], ['second@example.com'])
+        with patch('app.google_drive_sync._drive_get', side_effect=[
+            {'mimeType': DOCX_MIME}, {'comments': []}, document(root + reply, EXTENDED),
+        ]):
+            result = fetch_google_drive_file(SimpleNamespace(), 'mentions-file-12345')
+        self.assertEqual(result.comments[0].assignee_emails, ('first@example.com', 'second@example.com'))
