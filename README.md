@@ -68,18 +68,47 @@ Notes:
 - Run the tests from the activated `.venv` so the test server can import the Flask app and its Python dependencies.
 
 ## Connecting AI assistants (MCP)
-Termin has an [MCP](https://modelcontextprotocol.io) server at `https://<your-termin-host>/mcp`. Add it to your assistant, sign in to Termin, and choose read-only or read and write.
+**Server URL:** `https://termin.solids.group/mcp`. If you self-host Termin, get your instance's URL in **Settings > AI assistants**.
 
-| Assistant | Setup |
-| --- | --- |
-| ChatGPT (web) | [Plugins](https://chatgpt.com/plugins) > **+** > **Add custom MCP server**, with OAuth. Needs a Business, Enterprise or Edu workspace; an admin may have to add it. |
-| Codex, ChatGPT desktop | `codex mcp add termin --url <url>`, then `codex mcp login termin` if Termin doesn't open |
-| Claude | **Connectors** > **Add custom connector**, with OAuth. On Team and Enterprise plans, an owner adds it first. |
-| Claude Code | `claude mcp add --transport http termin <url>`, then `claude mcp login termin` |
-| Gemini (web) | Add a custom app with the MCP URL and the pre-registered OAuth credentials below. |
-| Other clients, scripts | Create a token in **Settings > AI assistants** and send it as `Authorization: Bearer <token>` |
+Sign in with your own Termin account and choose **Read only** to start, or **Read and write** if you want the assistant to make changes. Try asking **"List my Termin projects."** Assistants act under your name and with your permissions. You can disconnect them anytime from **Settings > AI assistants**.
 
-Assistants act as you, with your permissions and under your name. They can read and edit tasks, assign people and comment, but can't delete, share projects or invite people. Disconnect them in **Settings > AI assistants**.
+### ChatGPT
+
+1. In [ChatGPT Plugins](https://chatgpt.com/plugins), click **+ > Add custom MCP server**.
+2. Name it **Termin** and paste the server URL. Choose **OAuth** and **Client ID Metadata Document (CIMD)** if prompted for a registration method. Leave any custom client ID and secret blank.
+3. Create the plugin, connect your Termin account, then type `@Termin` and select the plugin in a chat.
+
+If the add option is missing, your workspace may not allow custom MCP servers. See [ChatGPT setup and permissions](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt).
+
+### Codex
+
+```sh
+codex mcp add termin --url https://termin.solids.group/mcp
+```
+
+If the browser sign-in doesn't start automatically, run `codex mcp login termin`. After authorizing Termin, start a new Codex session to load the connection. See the [Codex MCP guide](https://learn.chatgpt.com/docs/extend/mcp).
+
+### Claude
+
+1. In [Claude Connectors](https://claude.ai/customize/connectors), choose **Add custom connector** and paste the server URL.
+2. Choose **OAuth** and use **Claude's OAuth client (CIMD)** if prompted. Don't choose automatic registration or supply your own credentials.
+3. Add the connector, click **Connect**, and authorize Termin. Enable the connector in your conversation if needed.
+
+On Team or Enterprise, someone with connector management permissions may need to add it first. See [Claude's custom connector guide](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
+
+### Claude Code
+
+```sh
+claude mcp add --transport http --scope user termin https://termin.solids.group/mcp
+```
+
+Open Claude Code, type `/mcp`, select `termin`, and authenticate in the browser. Alternatively, run `claude mcp login termin` from your shell. See the [Claude Code MCP guide](https://code.claude.com/docs/en/mcp).
+
+### MCP server notes
+
+For other clients and scripts, create a personal token in **Settings > AI assistants** and send it as `Authorization: Bearer <token>`. Keep the token private.
+
+Write tools can edit tasks, assign people, and post comments, but cannot delete tasks, share projects, or invite people.
 
 Task listings return `next_offset`; pass it as `offset` with the same filters until it is null to retrieve all pages. Listings are live, so concurrent edits can change page boundaries.
 
