@@ -1761,6 +1761,37 @@ def markdown_preview():
     }
 
 
+def add_project_group(user: User, project: Project, name: str) -> Group:
+    """Append a group to a project without committing it."""
+    max_pos = db.session.query(db.func.max(Group.position)).filter_by(project_id=project.id).scalar() or 0
+    palette = theme_palette(getattr(user, "theme_name", None))
+    group = Group(project_id=project.id, name=name, position=max_pos + 1, color=palette[max_pos % len(palette)])
+    db.session.add(group)
+    db.session.flush()
+    return group
+
+
+@api_bp.post("/projects/<int:project_id>/groups")
+@login_required
+def create_project_group(project_id: int):
+    user = current_user()
+    project = db.session.get(Project, project_id)
+    if not project:
+        return {"error": "project not found"}, 404
+    if not _can_manage_project(user, project.id):
+        return {"error": "unauthorized"}, 403
+    payload = request.get_json(silent=True) or {}
+    name = payload.get("name")
+    name = name.strip() if isinstance(name, str) else ""
+    if not 1 <= len(name) <= 255:
+        return {"error": "name must be 1 to 255 characters"}, 400
+    group = add_project_group(user, project, name)
+    log_group_history(group, actor=user, action="created")
+    db.session.commit()
+    emit_group_created(group, actor_user_id=user.id)
+    return {"group": _serialize_group_payload(group)}, 201
+
+
 @api_bp.post("/projects/<int:project_id>/group-templates/<int:template_id>/apply")
 @login_required
 def apply_group_template(project_id: int, template_id: int):
@@ -1789,16 +1820,7 @@ def apply_group_template(project_id: int, template_id: int):
     if not template_task_rows:
         return {"error": "group template has no tasks"}, 400
 
-    max_pos = db.session.query(db.func.max(Group.position)).filter_by(project_id=project.id).scalar() or 0
-    palette = list(theme_palette(getattr(user, "theme_name", None)))
-    group = Group(
-        project_id=project.id,
-        name=template.title,
-        position=max_pos + 1,
-        color=palette[max_pos % len(palette)] if palette else None,
-    )
-    db.session.add(group)
-    db.session.flush()
+    group = add_project_group(user, project, template.title)
 
     created_tasks: list[Task] = []
     for index, template_task in enumerate(template_task_rows, start=1):
@@ -3461,6 +3483,8 @@ def get_task(task_id: int):
     followers = TaskFollower.query.filter_by(task_id=task.id).all()
     info_payload = _info_payload_for(task)
     status_meta = task_status_meta(task, viewer_user_id=user.id)
+    if status_meta.get("mode") == "poll" and not status_meta.get("poll_results_visible"):
+        (info_payload["meta"].get("poll") or {}).pop("responses", None)
     return {
         "id": task.id,
         "project_id": task.project_id,
@@ -6726,7 +6750,7 @@ def create_task_follower(task_id: int):
     )
     log_task_history(task, actor=user, action="updated", changed_fields=["followers"], task_body=history_task_body, scoped_body=history_scoped_body)
     db.session.commit()
-    impacted_ids = _task_impacted_ids([task.id, prerequisite_task.id])
+    impacted_ids = _task_impacted_ids([task.id])
     impacted_tasks = Task.query.filter(Task.id.in_(impacted_ids)).all()
     if impacted_tasks:
         emit_tasks_updated(impacted_tasks, actor_user_id=user.id)
@@ -6818,7 +6842,7 @@ def delete_task_follower(follower_id: int):
     )
     log_task_history(task, actor=user, action="updated", changed_fields=["followers"], task_body=history_task_body, scoped_body=history_scoped_body)
     db.session.commit()
-    impacted_ids = _task_impacted_ids([task.id, prerequisite_task.id if prerequisite_task else None])
+    impacted_ids = _task_impacted_ids([task.id])
     impacted_tasks = Task.query.filter(Task.id.in_(impacted_ids)).all()
     if impacted_tasks:
         emit_tasks_updated(impacted_tasks, actor_user_id=user.id)

@@ -654,6 +654,39 @@ class DashboardRealtimeTestCase(unittest.TestCase):
                 ["Owner"],
             )
 
+    def test_task_api_hides_raw_poll_answers_from_other_members(self):
+        with self.app.app_context():
+            owner = self.create_user("owner@example.com", "Owner")
+            member = self.create_user("member@example.com", "Member")
+            project = self.create_project(owner, "Poll policy")
+            db.session.add(ProjectMember(project_id=project.id, user_id=member.id))
+            task = self.create_task(project, "Private poll", creator=owner)
+            self.add_assignment(task, user=owner)
+            task.info = normalize_info_payload({"meta": {"task_type": "poll", "poll": {
+                "results_visibility": "creator",
+                "options": [{"id": "option-a", "label": "Option A"}],
+                "responses": [{"user_id": owner.id, "email": owner.email, "option_ids": ["option-a"]}],
+            }}})
+            db.session.commit()
+            owner_id, member_id, url = owner.id, member.id, f"/api/tasks/{task.id}"
+        self.login(self.client, owner_id)
+        self.assertEqual(len(self.client.get(url).json["info"]["meta"]["poll"]["responses"]), 1)
+        member_client = self.app.test_client()
+        self.login(member_client, member_id)
+        self.assertNotIn("responses", member_client.get(url).json["info"]["meta"]["poll"])
+
+    def test_following_and_unfollowing_a_task(self):
+        with self.app.app_context():
+            owner = self.create_user("owner@example.com", "Owner")
+            task = self.create_task(self.create_project(owner, "Followed"), "Watch me", creator=owner)
+            owner_id, task_id = owner.id, task.id
+        self.login(self.client, owner_id)
+        with patch("app.routes.emit_tasks_updated") as emitted:
+            response = self.client.post(f"/api/tasks/{task_id}/followers", json={"user_id": owner_id})
+            self.assertEqual(response.status_code, 201)
+            self.assertEqual(self.client.delete(f"/api/task-followers/{response.json['id']}").status_code, 200)
+        self.assertEqual(emitted.call_count, 2)
+
     def test_copy_group_to_other_projects_copies_tasks_and_internal_prerequisites(self):
         with self.app.app_context():
             owner = self.create_user("owner@example.com", "Owner")

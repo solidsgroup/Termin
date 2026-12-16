@@ -15,10 +15,10 @@ from urllib.parse import urlsplit
 
 from flask import Blueprint, current_app, jsonify, request, session
 
-from app.dashboard_state import build_dashboard_bootstrap
+from app.dashboard_state import _project_display_name_for_user, build_dashboard_bootstrap
 from app.extensions import db
 from app.mcp_tokens import authenticate_mcp_token
-from app.models import McpToken, User
+from app.models import McpToken, Project, User
 from app.utils import display_name_for_user, public_base_url, user_timezone, user_timezone_name
 
 
@@ -29,6 +29,7 @@ PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18")
 TRUSTED_ORIGINS = {"https://claude.ai", "https://claude.com", "https://chatgpt.com"}
 MAX_REQUEST_BYTES = 1024 * 1024
 MAX_COMMENTS = 50
+MAX_POLL_OPTIONS = 100
 
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
@@ -86,8 +87,21 @@ def _person(row: dict) -> dict:
     return _compact({"user_id": row.get("user_id"), "name": row.get("display_name") or email, "email": email})
 
 
-def _task_view(task: dict) -> dict:
+def _assignment_response(task: dict, user_id: int) -> str | None:
+    """Whether you still owe an answer to a volunteer or confirmation request."""
+    if task.get("assignee_mode") not in {"volunteer", "confirm"}:
+        return None
+    mine = next((row for row in task.get("assignments") or [] if row["user_id"] == user_id), None)
+    if mine is None:
+        return None
+    if mine["id"] in task["volunteer"]["accepted_assignment_ids"]:
+        return "accepted"
+    return None if (task.get("status_meta") or {}).get("aggregate_state") == "complete" else "needed"
+
+
+def _task_view(task: dict, user_id: int) -> dict:
     meta = task.get("status_meta") or {}
+    asks_response = task.get("assignee_mode") in {"volunteer", "confirm"}
     personal = meta.get("mode") in {"multi", "poll"}
     blocked = bool(meta.get("prereq_blocked"))
     return _compact({
@@ -104,6 +118,8 @@ def _task_view(task: dict) -> dict:
         "due_date": (task.get("due_at") or "")[:10],
         "start_date": task.get("start_date"),
         "assignees": [_person(row) for row in task.get("assignments") or []],
+        "response_mode": task["assignee_mode"] if asks_response else None,
+        "my_response": _assignment_response(task, user_id),
         "locked": task.get("locked") or None,
         "comment_count": task.get("comment_count") or None,
         "has_unread_comments": task.get("has_unread_comments") or None,
@@ -120,19 +136,69 @@ def _comment_view(comment: dict) -> dict:
     })
 
 
+def _poll_view(task: dict) -> dict:
+    """Describe a poll without revealing answers that only its creator may see.
+
+    Everything about other people comes from status_meta, which applies the
+    poll's results setting. The raw answers in task["info"] do not.
+    """
+    poll, meta = task["poll"], task["status_meta"]
+    custom = poll["response_mode"] == "custom"
+    visible = bool(meta.get("poll_results_visible"))
+    responders = {
+        row["id"]: [_compact({**_person(person), "response_id": person.get("response_option_id")}) for person in row["responders"]]
+        for row in meta["poll_option_results"]
+    } if visible else {}
+    answers = meta["poll_viewer_answers"]
+    return _compact({
+        "question": poll["question"],
+        "options": [_compact({**option, "chosen_by": responders.get(option["id"])}) for option in poll["options"]],
+        "response_options": [{"id": row["id"], "label": row["label"]} for row in poll["response_options"]] if custom else None,
+        "row_selection": poll["row_selection"] if custom else None,
+        "allows_multiple": None if custom else poll["allows_multiple"],
+        "allow_voter_options": poll["allow_voter_options"],
+        "closed": poll["closed"],
+        "results_visibility": poll["results_visibility"],
+        "results_hidden": None if visible else True,
+        "can_respond": bool(meta.get("viewer_can_set")) and not poll["closed"] and not meta.get("prereq_blocked"),
+        "my_answers": [
+            _compact({"option_id": option_id, "response_id": answers.get(option_id)})
+            for option_id in meta["poll_viewer_option_ids"]
+        ],
+        "answered_count": meta["poll_complete_count"],
+        "assignee_count": meta["poll_total_count"],
+        "not_answered": [_person(row) for row in meta["poll_incomplete_assignees"]] if visible else None,
+    })
+
+
 def _task_detail(user_id: int, task_id: int) -> dict:
     task = _call_api(user_id, "GET", f"/api/tasks/{task_id}")
+    volunteering = task["assignee_mode"] == "volunteer"
     return _compact({
-        **_task_view(task),
+        **_task_view(task, user_id),
+        "poll": _poll_view(task) if task["task_type"] == "poll" else None,
         "group": task.get("group_name"),
         "created_by": (task.get("creator") or {}).get("display_name"),
         "description": task.get("description"),
         "links": task.get("links"),
+        "volunteers_accepted": task["volunteer"]["accepted_count"] if volunteering else None,
+        "volunteers_required": task["volunteer"]["required"] if volunteering else None,
+        "assigned_teams": [{"id": row["id"], "name": row["name"]} for row in task["assigned_teams"]],
         "prerequisites": [
             _compact({"id": row.get("prerequisite_task_id"), "title": row.get("title"), "status": row.get("status")})
             for row in task.get("prerequisites") or []
         ],
+        "blocks": [
+            _compact({"id": row["dependent_task_id"], "title": row["title"], "status": row["status"]})
+            for row in task["dependents"]
+        ],
     })
+
+
+def _comments(user_id: int, path: str) -> dict:
+    timeline = _call_api(user_id, "GET", f"{path}/comments")["comments"]
+    comments = [row for row in timeline if row.get("entry_type") != "history"]
+    return {"comment_count": len(comments), "comments": [_comment_view(row) for row in comments[-MAX_COMMENTS:]]}
 
 
 # --- Read tools --------------------------------------------------------------
@@ -191,7 +257,7 @@ def _list_tasks(user_id: int, args: dict) -> dict:
     offset = args.get("offset", 0)
     tasks = []
     for task in matches[offset:offset + limit]:
-        view = _task_view(task)
+        view = _task_view(task, user_id)
         view["project"] = entities["projects"][str(task["project_id"])]["display_name"]
         if task["group_id"]:
             view["group"] = (entities["groups"].get(str(task["group_id"])) or {}).get("name")
@@ -224,12 +290,38 @@ def _search(user_id: int, args: dict) -> dict:
 
 
 def _get_task(user_id: int, args: dict) -> dict:
-    detail = _task_detail(user_id, args["task_id"])
-    timeline = _call_api(user_id, "GET", f"/api/tasks/{args['task_id']}/comments")["comments"]
-    comments = [row for row in timeline if row.get("entry_type") != "history"]
-    detail["comment_count"] = len(comments)
-    detail["comments"] = [_comment_view(row) for row in comments[-MAX_COMMENTS:]]
-    return detail
+    return {**_task_detail(user_id, args["task_id"]), **_comments(user_id, f"/api/tasks/{args['task_id']}")}
+
+
+def _get_project(user_id: int, args: dict) -> dict:
+    path = f"/api/projects/{args['project_id']}"
+    row = _call_api(user_id, "GET", path)
+    return _compact({
+        "id": row["id"],
+        "name": _project_display_name_for_user(db.session.get(Project, row["id"]), user_id),
+        "url": _url(f"/tree/project/{row['id']}"),
+        "kind": "direct" if row["is_direct"] else "team" if row["is_team"] else "project",
+        "start_date": row["start_date"],
+        "end_date": row["end_date"],
+        "description": row["description"],
+        "links": row["links"],
+        **_comments(user_id, path),
+    })
+
+
+def _get_group(user_id: int, args: dict) -> dict:
+    path = f"/api/groups/{args['group_id']}"
+    row = _call_api(user_id, "GET", path)
+    return _compact({
+        "id": row["id"],
+        "name": row["name"],
+        "url": _url(f"/tree/project/{row['project_id']}/group/{row['id']}"),
+        "project_id": row["project_id"],
+        "managed_by": row["specialty_type"],
+        "description": row["description"],
+        "links": row["links"],
+        **_comments(user_id, path),
+    })
 
 
 def _project_members(user_id: int, project_id: int) -> list[dict]:
@@ -249,6 +341,7 @@ def _list_notifications(user_id: int, args: dict) -> dict:
         "unread_total": payload["unread_total"],
         "notifications": [
             _compact({
+                "id": row["id"],
                 "summary": row["summary"],
                 "detail": row["preview"],
                 "task_id": row["task_id"],
@@ -304,12 +397,32 @@ def _require_member(user_id: int, project_id: int, email: str) -> dict:
     raise ToolError(f"{email} is not a member of this project. Use list_project_members to see who can be assigned.")
 
 
-def _create_task(user_id: int, args: dict) -> dict:
+def _checked_links(links: list[str]) -> list[str]:
+    # The API drops any other kind of link silently.
+    for link in links:
+        try:
+            parts = urlsplit(link)
+            valid = parts.scheme in {"http", "https"} and bool(parts.netloc)
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ToolError(f"{link} is not a full http or https link.")
+    return links
+
+
+def _new_task_body(args: dict) -> dict:
     body = {"project_id": args["project_id"], "title": args["title"], **_schedule_payload(args)}
     if args.get("group_id"):
         body["group_id"] = args["group_id"]
     if args.get("description"):
         body.update(description=args["description"], description_format="markdown")
+    if args.get("links"):
+        body["info"] = {"links": _checked_links(args["links"])}
+    return body
+
+
+def _create_task(user_id: int, args: dict) -> dict:
+    body = _new_task_body(args)
     if args.get("assignee_email"):
         body["assignee_email"] = _require_member(user_id, args["project_id"], args["assignee_email"])["email"]
     return _task_detail(user_id, _call_api(user_id, "POST", "/api/tasks", body=body)["id"])
@@ -323,6 +436,8 @@ def _update_task(user_id: int, args: dict) -> dict:
         body["title"] = args["title"]
     if "description" in args:
         body.update(description=args["description"], description_format="markdown")
+    if "links" in args:
+        body["links"] = _checked_links(args["links"])
     if not body:
         raise ToolError("Nothing to change. Give at least one field to update.")
     _call_api(user_id, "PATCH", path, body=body)
@@ -337,7 +452,7 @@ def _set_task_status(user_id: int, args: dict) -> dict:
     meta = _call_api(user_id, "GET", path)["status_meta"]
     mode = meta.get("mode")
     if mode == "poll":
-        raise ToolError("This is a poll. It completes when people answer it in Termin.")
+        raise ToolError("This is a poll. It completes when its assignees answer. Use respond_to_poll to give your own answer.")
     if meta.get("prereq_blocked") and (status == "complete" or percentage == 100):
         raise ToolError("This task has unfinished prerequisites, so it cannot be completed yet.")
     if mode == "percent":
@@ -367,6 +482,185 @@ def _assign_task(user_id: int, args: dict) -> dict:
         _call_api(user_id, "POST", "/api/assignments", body={
             "target_type": "task", "target_id": args["task_id"], "email": member["email"],
         })
+    return _task_detail(user_id, args["task_id"])
+
+
+def _same_email(row: dict, email: str) -> bool:
+    return email.strip().lower() in {(row.get(key) or "").lower() for key in ("display_email", "email")}
+
+
+def _unassign_task(user_id: int, args: dict) -> dict:
+    task = _call_api(user_id, "GET", f"/api/tasks/{args['task_id']}")
+    assignment = next((row for row in task["assignments"] if _same_email(row, args["email"])), None)
+    if assignment is None:
+        raise ToolError(f"{args['email']} is not assigned to this task.")
+    _call_api(user_id, "DELETE", f"/api/assignments/{assignment['id']}")
+    return _task_detail(user_id, args["task_id"])
+
+
+def _respond_to_assignment(user_id: int, args: dict) -> dict:
+    path = f"/api/tasks/{args['task_id']}/volunteer"
+    _call_api(user_id, "POST", path if args["response"] == "accept" else path + "/decline")
+    return _task_detail(user_id, args["task_id"])
+
+
+def _move_task(user_id: int, args: dict) -> dict:
+    task = _call_api(user_id, "GET", f"/api/tasks/{args['task_id']}")
+    destination = (args["project_id"], args.get("group_id"))
+    if destination == (task["project_id"], task["group_id"]):
+        raise ToolError("The task is already there.")
+    if args["project_id"] != task["project_id"]:
+        # The API would leave them assigned to a task they can no longer open.
+        member_ids = {row["id"] for row in _project_members(user_id, args["project_id"])}
+        stranded = [
+            row["display_name"] or row["display_email"] for row in task["assignments"]
+            if row["is_direct"] and row["user_id"] and row["user_id"] not in member_ids
+        ]
+        if stranded:
+            raise ToolError("These assignees do not have access to the destination project: " + ", ".join(stranded)
+                            + ". Unassign them or share the project with them in Termin first.")
+    _call_api(user_id, "POST", f"/api/tasks/{args['task_id']}/move", body={"project_id": destination[0], "group_id": destination[1]})
+    return _task_detail(user_id, args["task_id"])
+
+
+def _add_prerequisite(user_id: int, args: dict) -> dict:
+    _call_api(user_id, "POST", f"/api/tasks/{args['task_id']}/prerequisites", body={"prerequisite_task_id": args["prerequisite_task_id"]})
+    return _task_detail(user_id, args["task_id"])
+
+
+def _remove_prerequisite(user_id: int, args: dict) -> dict:
+    task = _call_api(user_id, "GET", f"/api/tasks/{args['task_id']}")
+    row = next((row for row in task["prerequisites"] if row["prerequisite_task_id"] == args["prerequisite_task_id"]), None)
+    if row is None:
+        raise ToolError("That task is not a prerequisite of this one.")
+    _call_api(user_id, "DELETE", f"/api/task-prerequisites/{row['id']}")
+    return _task_detail(user_id, args["task_id"])
+
+
+def _create_group(user_id: int, args: dict) -> dict:
+    group = _call_api(user_id, "POST", f"/api/projects/{args['project_id']}/groups", body={"name": args["name"]})["group"]
+    return {"id": group["id"], "name": group["name"], "project_id": group["project_id"]}
+
+
+def _mark_notification_read(user_id: int, args: dict) -> dict:
+    _call_api(user_id, "POST", f"/api/notifications/{args['notification_id']}/dismiss")
+    return {"id": args["notification_id"], "unread": False}
+
+
+# --- Poll tools ----------------------------------------------------------------
+
+
+def _get_poll_task(user_id: int, task_id: int) -> dict:
+    task = _call_api(user_id, "GET", f"/api/tasks/{task_id}")
+    if task["task_type"] != "poll":
+        raise ToolError("This task is not a poll.")
+    return task
+
+
+def _choices(rows: list[dict]) -> str:
+    return ", ".join(f"{row['id']} ({row['label']})" for row in rows) or "none"
+
+
+def _respond_to_poll(user_id: int, args: dict) -> dict:
+    """Answer a poll, refusing anything the API would silently drop."""
+    task = _get_poll_task(user_id, args["task_id"])
+    poll = task["poll"]
+    if task["status_meta"].get("prereq_blocked"):
+        raise ToolError("This poll has unfinished prerequisites, so it cannot be answered yet.")
+    custom = poll["response_mode"] == "custom"
+    option_ids = {row["id"] for row in poll["options"]}
+    response_ids = {row["id"] for row in poll["response_options"]}
+    answers = {}
+    for answer in args["answers"]:
+        option_id, response_id = answer["option_id"], answer.get("response_id")
+        if option_id not in option_ids:
+            raise ToolError(f"Unknown option_id {option_id}. This poll's options: {_choices(poll['options'])}")
+        if option_id in answers:
+            raise ToolError(f"Option {option_id} is answered more than once.")
+        if custom and response_id not in response_ids:
+            raise ToolError(f"Each answer needs a response_id from: {_choices(poll['response_options'])}")
+        if not custom and response_id is not None:
+            raise ToolError("This poll does not use response_id.")
+        answers[option_id] = response_id
+
+    label, label_response = args.get("new_option_label"), args.get("new_option_response_id")
+    if label_response is not None:
+        if label is None:
+            raise ToolError("new_option_response_id needs a new_option_label.")
+        if label_response not in response_ids:
+            raise ToolError(f"new_option_response_id must be one of: {_choices(poll['response_options'])}" if custom
+                            else "This poll does not use new_option_response_id.")
+    # A new option is also chosen, except in a custom poll where no response is given for it.
+    chosen = len(answers) + bool(label and (label_response or not custom))
+    if chosen > 1 and (poll["row_selection"] == "single" if custom else not poll["allows_multiple"]):
+        raise ToolError("This poll accepts only one choice.")
+
+    body = {"answers": answers} if custom else {"option_ids": list(answers)}
+    if label:
+        body.update(new_option_label=label, new_option_response_id=label_response)
+    _call_api(user_id, "POST", f"/api/tasks/{args['task_id']}/poll_response", body=body)
+    return _task_detail(user_id, args["task_id"])
+
+
+def _new_poll_labels(labels: list[str], existing: tuple[str, ...] = ()) -> list[dict]:
+    seen = {label.casefold() for label in existing}
+    for label in labels:
+        if label.casefold() in seen:
+            raise ToolError(f"{label} is listed more than once.")
+        seen.add(label.casefold())
+    if len(seen) > MAX_POLL_OPTIONS:
+        raise ToolError(f"A poll can have at most {MAX_POLL_OPTIONS} options.")
+    return [{"label": label} for label in labels]
+
+
+def _create_poll(user_id: int, args: dict) -> dict:
+    custom = bool(args.get("response_options"))
+    if custom and "allows_multiple" in args:
+        raise ToolError("allows_multiple does not apply to a poll with response_options. Use row_selection.")
+    if not custom and "row_selection" in args:
+        raise ToolError("row_selection needs response_options.")
+    if bool(args.get("assignee_emails")) == bool(args.get("assign_everyone")):
+        raise ToolError("Only assignees can answer a poll. Give either assignee_emails or assign_everyone.")
+    poll = {
+        "options": _new_poll_labels(args["options"]),
+        "allow_voter_options": args.get("allow_voter_options", False),
+        "results_visibility": args.get("results_visibility", "everyone"),
+    }
+    if custom:
+        poll.update(response_mode="custom", response_options=_new_poll_labels(args["response_options"]),
+                    row_selection=args.get("row_selection", "all"))
+    else:
+        poll["allows_multiple"] = args.get("allows_multiple", False)
+    body = {**_new_task_body(args), "task_type": "poll", "poll": poll}
+    emails = list(dict.fromkeys(
+        _require_member(user_id, args["project_id"], email)["email"] for email in args.get("assignee_emails", [])
+    ))
+    if emails:
+        body["assignee_email"] = emails[0]
+    else:
+        body["assign_group_members"] = True
+    task_id = _call_api(user_id, "POST", "/api/tasks", body=body)["id"]
+    for email in emails[1:]:
+        try:
+            _call_api(user_id, "POST", "/api/assignments", body={"target_type": "task", "target_id": task_id, "email": email})
+        except ToolError as error:
+            raise ToolError(f"The poll was created as task {task_id}, but {email} could not be assigned: {error} "
+                            "Use assign_task for anyone missing; do not create the poll again.") from None
+    return _task_detail(user_id, task_id)
+
+
+def _update_poll(user_id: int, args: dict) -> dict:
+    # The API replaces the whole configuration, so start from the current one.
+    task = _get_poll_task(user_id, args["task_id"])
+    current = task["poll"]
+    if args.get("results_visibility") == "everyone" and not task["status_meta"]["poll_results_visible"]:
+        raise ToolError("People answered this poll expecting only its creator to see the results, so only its creator can reveal them.")
+    changes = {key: args[key] for key in ("closed", "allow_voter_options", "results_visibility") if key in args}
+    if args.get("add_options"):
+        changes["options"] = current["options"] + _new_poll_labels(args["add_options"], tuple(row["label"] for row in current["options"]))
+    if not changes:
+        raise ToolError("Nothing to change. Give at least one field to update.")
+    _call_api(user_id, "PATCH", f"/api/tasks/{args['task_id']}", body={"poll": {**current, **changes}})
     return _task_detail(user_id, args["task_id"])
 
 
@@ -408,8 +702,23 @@ def _text(description: str, max_length: int, min_length: int = 1) -> dict:
     return {"type": "string", "minLength": min_length, "maxLength": max_length, "description": description}
 
 
+def _list(description: str, items: dict, *, min_items: int = 0, max_items: int = MAX_POLL_OPTIONS) -> dict:
+    return {"type": "array", "items": items, "minItems": min_items, "maxItems": max_items, "description": description}
+
+
+def _flag(description: str) -> dict:
+    return {"type": "boolean", "description": description}
+
+
 _DUE_DATE = _text("Due date as YYYY-MM-DD.", 10)
 _START_DATE = _text("Start date as YYYY-MM-DD. Needs a due date.", 10)
+_DUE_MODE = {"type": "string", "enum": ["asap", "urgent", "low_priority"], "description": "Priority to use instead of a due date."}
+_LINK = _text("A full http or https link.", 2000)
+_POLL_LABEL = _text("Label.", 200)
+_VOTER_OPTIONS = _flag("Let people who answer add options of their own.")
+_RESULTS_VISIBILITY = {
+    "type": "string", "enum": ["everyone", "creator"], "description": "Who can see how people answered.",
+}
 
 TOOLS = {
     "list_projects": Tool(
@@ -419,7 +728,7 @@ TOOLS = {
     ),
     "list_tasks": Tool(
         "List tasks",
-        "List tasks in due order: urgent and overdue first, undated last. Returns open tasks unless status says otherwise. "
+        "List tasks and polls in due order: urgent and overdue first, undated last. Returns open ones unless status says otherwise. "
         "A 'blocked' task is open but waiting on prerequisites. Follow next_offset with the same filters until null; "
         "the listing is live, so concurrent edits may change page boundaries.",
         _list_tasks,
@@ -445,8 +754,19 @@ TOOLS = {
     ),
     "get_task": Tool(
         "Get task",
-        f"Get one task with its description, assignees, prerequisites and latest {MAX_COMMENTS} comments.",
+        f"Get one task with its description, assignees, prerequisites and latest {MAX_COMMENTS} comments. "
+        "A poll also includes its options, your answers and any results you may see.",
         _get_task, {"task_id": _id("Task to read.")}, ("task_id",),
+    ),
+    "get_project": Tool(
+        "Get project",
+        f"Get a project, team or direct space with its description, links and the latest {MAX_COMMENTS} comments in its chat.",
+        _get_project, {"project_id": _id("Project to read.")}, ("project_id",),
+    ),
+    "get_group": Tool(
+        "Get group",
+        f"Get a group with its description, links and the latest {MAX_COMMENTS} comments in its chat.",
+        _get_group, {"group_id": _id("Group to read.")}, ("group_id",),
     ),
     "list_project_members": Tool(
         "List project members",
@@ -468,15 +788,16 @@ TOOLS = {
             "title": _text("Task title.", 255),
             "description": _text("Markdown description.", 50_000),
             "due_date": _DUE_DATE,
-            "due_mode": {"type": "string", "enum": ["asap", "urgent", "low_priority"], "description": "Priority to use instead of a due date."},
+            "due_mode": _DUE_MODE,
             "start_date": _START_DATE,
+            "links": _list("Links to attach.", _LINK, max_items=50),
             "assignee_email": _text("Email of a project member to assign.", 255),
         },
         ("project_id", "title"), write=True,
     ),
     "update_task": Tool(
         "Update task",
-        "Change a task's title, description or dates. Only the fields you give are changed, and each replaces the old value.",
+        "Change a task's title, description, dates or links. Only the fields you give are changed, and each replaces the old value.",
         _update_task,
         {
             "task_id": _id("Task to change."),
@@ -488,6 +809,7 @@ TOOLS = {
                 "description": "Priority to use instead of a due date. 'none' clears the due and start dates.",
             },
             "start_date": _START_DATE,
+            "links": _list("All links the task should have, replacing the existing ones. An empty list removes them.", _LINK, max_items=50),
         },
         ("task_id",), write=True, destructive=True, idempotent=True,
     ),
@@ -521,39 +843,164 @@ TOOLS = {
         {"task_id": _id("Task to assign."), "email": _text("Email of a project member.", 255)},
         ("task_id", "email"), write=True, idempotent=True,
     ),
+    "unassign_task": Tool(
+        "Unassign task",
+        "Remove one person from a task. People assigned through a team or the whole project can only be removed in Termin.",
+        _unassign_task,
+        {"task_id": _id("Task to change."), "email": _text("Email of a current assignee.", 255)},
+        ("task_id", "email"), write=True, destructive=True,
+    ),
+    "respond_to_assignment": Tool(
+        "Respond to assignment",
+        "Answer a task that asks you to volunteer or confirm, shown by my_response. Declining removes you from the task.",
+        _respond_to_assignment,
+        {"task_id": _id("Task to answer."), "response": {"type": "string", "enum": ["accept", "decline"]}},
+        ("task_id", "response"), write=True, destructive=True,
+    ),
+    "move_task": Tool(
+        "Move task",
+        "Move a task to the end of another group or project. Without group_id it ends up outside any group.",
+        _move_task,
+        {
+            "task_id": _id("Task to move."),
+            "project_id": _id("Destination project. Use the current one to change only the group."),
+            "group_id": _id("Destination group within that project."),
+        },
+        ("task_id", "project_id"), write=True,
+    ),
+    "add_prerequisite": Tool(
+        "Add prerequisite",
+        "Make a task wait for another one. It stays blocked until the prerequisite is complete.",
+        _add_prerequisite,
+        {"task_id": _id("Task that has to wait."), "prerequisite_task_id": _id("Task that has to be completed first.")},
+        ("task_id", "prerequisite_task_id"), write=True, idempotent=True,
+    ),
+    "remove_prerequisite": Tool(
+        "Remove prerequisite",
+        "Stop a task from waiting for another one. Neither task is deleted.",
+        _remove_prerequisite,
+        {"task_id": _id("Task that is waiting."), "prerequisite_task_id": _id("Task it should no longer wait for.")},
+        ("task_id", "prerequisite_task_id"), write=True, destructive=True,
+    ),
+    "create_group": Tool(
+        "Create group",
+        "Add a group to the end of a project, to organise its tasks.",
+        _create_group,
+        {"project_id": _id("Project to add the group to."), "name": _text("Group name.", 255)},
+        ("project_id", "name"), write=True,
+    ),
+    "mark_notification_read": Tool(
+        "Mark notification read",
+        "Mark one of your notifications as read and unpin it, which removes it from list_notifications.",
+        _mark_notification_read, {"notification_id": _id("Notification to mark.")}, ("notification_id",),
+        write=True, idempotent=True,
+    ),
+    "respond_to_poll": Tool(
+        "Respond to poll",
+        "Answer a poll you are assigned to, under your name. Use get_task first to see its options. "
+        "This replaces your whole previous answer; an empty answers list clears it. "
+        "Where row_selection is 'all', your answer stays incomplete until every option has a response.",
+        _respond_to_poll,
+        {
+            "task_id": _id("Poll to answer."),
+            "answers": _list("The options you choose.", {
+                "type": "object",
+                "properties": {
+                    "option_id": _text("ID of an option.", 100),
+                    "response_id": _text("ID of one of the poll's response_options. Needed only if the poll has them.", 100),
+                },
+                "required": ["option_id"],
+                "additionalProperties": False,
+            }),
+            "new_option_label": _text("Adds an option, if the poll allows it, and chooses it.", 200),
+            "new_option_response_id": _text("Your response to the new option, if the poll has response_options.", 100),
+        },
+        ("task_id", "answers"), write=True, destructive=True,
+    ),
+    "create_poll": Tool(
+        "Create poll",
+        "Create a poll and notify the people assigned to answer it. People choose from the options, or, if you give "
+        "response_options, pick one response for each option, such as Yes, Maybe or No for each date.",
+        _create_poll,
+        {
+            "project_id": _id("Project to add the poll to."),
+            "group_id": _id("Group within that project."),
+            "title": _text("The question, shown as the poll's title.", 255),
+            "description": _text("Markdown description.", 50_000),
+            "options": _list("What people choose between.", _POLL_LABEL, min_items=1),
+            "allows_multiple": _flag("Let people choose several options. Defaults to false."),
+            "response_options": _list("Responses people can give to each option.", _POLL_LABEL, min_items=1, max_items=20),
+            "row_selection": {
+                "type": "string", "enum": ["all", "single", "multiple"],
+                "description": "With response_options, how many options each person responds to. Defaults to all.",
+            },
+            "allow_voter_options": _VOTER_OPTIONS,
+            "results_visibility": _RESULTS_VISIBILITY,
+            "assignee_emails": _list("Emails of project members who should answer.", _text("Email.", 255)),
+            "assign_everyone": _flag("Ask everyone in the project, including people who join later."),
+            "due_date": _DUE_DATE,
+            "due_mode": _DUE_MODE,
+            "start_date": _START_DATE,
+        },
+        ("project_id", "title", "options"), write=True,
+    ),
+    "update_poll": Tool(
+        "Update poll",
+        "Close or reopen a poll, add options or change its settings. Existing answers are kept. "
+        "Use update_task for the title, description and dates.",
+        _update_poll,
+        {
+            "task_id": _id("Poll to change."),
+            "closed": _flag("True stops new answers; false accepts them again."),
+            "add_options": _list("Options to add.", _POLL_LABEL),
+            "allow_voter_options": _VOTER_OPTIONS,
+            "results_visibility": _RESULTS_VISIBILITY,
+        },
+        ("task_id",), write=True, destructive=True,
+    ),
 }
 
-_JSON_TYPES = {"string": str, "integer": int, "boolean": bool}
+_JSON_TYPES = {"string": str, "integer": int, "boolean": bool, "array": list, "object": dict}
+
+
+def _checked_fields(args: dict, properties: dict, required, prefix: str = "") -> dict:
+    unknown = sorted(set(args) - set(properties))
+    if unknown:
+        raise ToolError("Unknown arguments: " + ", ".join(prefix + name for name in unknown))
+    # Assistants often send null for an argument they mean to leave out.
+    args = {key: value for key, value in args.items() if value is not None}
+    missing = [prefix + name for name in required if name not in args]
+    if missing:
+        raise ToolError("Missing arguments: " + ", ".join(missing))
+    return {name: _checked_value(prefix + name, value, properties[name]) for name, value in args.items()}
+
+
+def _checked_value(name: str, value, schema: dict):
+    kind = schema["type"]
+    if not isinstance(value, _JSON_TYPES[kind]) or (kind == "integer" and isinstance(value, bool)):
+        raise ToolError(f"{name} must be of type {kind}.")
+    if kind == "object":
+        return _checked_fields(value, schema["properties"], schema["required"], name + ".")
+    if kind == "array":
+        if not schema["minItems"] <= len(value) <= schema["maxItems"]:
+            raise ToolError(f"{name} must have {schema['minItems']} to {schema['maxItems']} items.")
+        return [_checked_value(f"{name}[{index}]", item, schema["items"]) for index, item in enumerate(value)]
+    if kind == "string":
+        value = value.strip()
+        if not schema.get("minLength", 0) <= len(value) <= schema.get("maxLength", len(value)):
+            raise ToolError(f"{name} must be {schema['minLength']} to {schema['maxLength']} characters.")
+    if kind == "integer" and not schema["minimum"] <= value <= schema["maximum"]:
+        raise ToolError(f"{name} must be from {schema['minimum']} to {schema['maximum']}.")
+    if "enum" in schema and value not in schema["enum"]:
+        raise ToolError(f"{name} must be one of: " + ", ".join(schema["enum"]))
+    return value
 
 
 def _validated(tool: Tool, args) -> dict:
     """Check arguments against the subset of JSON Schema that TOOLS uses."""
     if not isinstance(args, dict):
         raise ToolError("Arguments must be an object.")
-    unknown = sorted(set(args) - set(tool.properties))
-    if unknown:
-        raise ToolError("Unknown arguments: " + ", ".join(unknown))
-    # Assistants often send null for an argument they mean to leave out.
-    args = {key: value for key, value in args.items() if value is not None}
-    missing = [name for name in tool.required if name not in args]
-    if missing:
-        raise ToolError("Missing arguments: " + ", ".join(missing))
-    cleaned = {}
-    for name, value in args.items():
-        schema = tool.properties[name]
-        kind = schema["type"]
-        if not isinstance(value, _JSON_TYPES[kind]) or (kind == "integer" and isinstance(value, bool)):
-            raise ToolError(f"{name} must be of type {kind}.")
-        if kind == "string":
-            value = value.strip()
-            if not schema.get("minLength", 0) <= len(value) <= schema.get("maxLength", len(value)):
-                raise ToolError(f"{name} must be {schema['minLength']} to {schema['maxLength']} characters.")
-        if kind == "integer" and not schema["minimum"] <= value <= schema["maximum"]:
-            raise ToolError(f"{name} must be from {schema['minimum']} to {schema['maximum']}.")
-        if "enum" in schema and value not in schema["enum"]:
-            raise ToolError(f"{name} must be one of: " + ", ".join(schema["enum"]))
-        cleaned[name] = value
-    return cleaned
+    return _checked_fields(args, tool.properties, tool.required)
 
 
 # --- Protocol ------------------------------------------------------------------

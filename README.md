@@ -79,7 +79,7 @@ Termin has an [MCP](https://modelcontextprotocol.io) server at `https://<your-te
 | Gemini (web) | Add a custom app with the MCP URL and the pre-registered OAuth credentials below. |
 | Other clients, scripts | Create a token in **Settings > AI assistants** and send it as `Authorization: Bearer <token>` |
 
-Assistants act as you, with your permissions and under your name. They can read and edit tasks, assign people and comment, but can't delete, share projects or invite people. Disconnect them in **Settings > AI assistants**.
+Assistants act as you, with your permissions and under your name. They can read projects, groups and their chats; create, edit, move and assign tasks; create and answer polls; respond to volunteer and confirmation requests; add groups; and comment. They can't delete anything, share projects or invite people. Disconnect them in **Settings > AI assistants**.
 
 Task listings return `next_offset`; pass it as `offset` with the same filters until it is null to retrieve all pages. Listings are live, so concurrent edits can change page boundaries.
 
