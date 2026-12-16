@@ -1252,6 +1252,72 @@ class DashboardRealtimeTestCase(unittest.TestCase):
         self.assertEqual(call_kwargs["prompt"], "select_account consent")
         self.assertIn("https://www.googleapis.com/auth/drive.file", call_kwargs["scope"])
 
+    def test_google_drive_docx_snapshot_reconciles_on_incremental_poll(self):
+        with self.app.app_context():
+            owner = self.create_user("word-sync@example.com", "Reviewer")
+            project = self.create_project(owner)
+            group = Group(project_id=project.id, name="Revision.docx", specialty_type="google_drive")
+            db.session.add(group)
+            db.session.flush()
+            integration = GoogleDriveIntegration(group_id=group.id, file_id="word-file-12345",
+                                                 file_name=group.name, authorized_user_id=owner.id)
+            db.session.add(integration)
+            comment = GoogleDriveComment(
+                comment_id="docx:0", content="Revise figure", created_at=None, modified_at=None,
+                resolved=False, deleted=False, assignee_email="", author_name="Reviewer",
+                author_avatar_url="", quoted_content="", replies=(),
+            )
+            file = GoogleDriveFile(file_id=integration.file_id, name=group.name,
+                                   mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                   web_view_link="", comments=(comment,), complete_snapshot=True)
+            result = apply_google_drive_file(group, integration, file, actor_user_id=owner.id, full_sync=False)
+            db.session.commit()
+            self.assertEqual(len(result.created_tasks), 1)
+            self.assertTrue(result.full_sync)
+            result = apply_google_drive_file(group, integration, file, actor_user_id=owner.id, full_sync=False)
+            db.session.commit()
+            self.assertEqual(len(result.created_tasks), 0)
+            from dataclasses import replace
+            task = Task.query.filter_by(group_id=group.id).one()
+            original_id = task.id
+            edited = replace(comment, content="Revise both figures", replies=({"content": "Fixed", "author": {"displayName": "Author"}},))
+            for resolved in (False, True, False):
+                updated = replace(file, comments=(replace(edited, resolved=resolved),))
+                apply_google_drive_file(group, integration, updated, actor_user_id=owner.id, full_sync=False)
+                db.session.commit()
+                task = Task.query.filter_by(group_id=group.id).one()
+                self.assertEqual(task.id, original_id)
+                self.assertEqual(task.status, "complete" if resolved else "open")
+                self.assertIn("Fixed", task.description)
+                self.assertEqual(task.title, "Revise both figures")
+            empty = GoogleDriveFile(file_id=file.file_id, name=file.name, mime_type=file.mime_type,
+                                    web_view_link="", comments=(), complete_snapshot=True, docx_downloaded=True)
+            result = apply_google_drive_file(group, integration, empty, actor_user_id=owner.id, full_sync=False)
+            db.session.commit()
+            self.assertEqual(len(result.deleted_tasks), 0)
+            task = Task.query.filter_by(group_id=group.id).one()
+            task_id = task.id
+            # A reappearance clears the pending deletion and preserves the task.
+            apply_google_drive_file(group, integration, file, actor_user_id=owner.id, full_sync=False)
+            db.session.commit()
+            self.assertNotIn("missing_since", load_info_payload(task.info, task.link)["meta"]["google_drive"])
+            self.assertEqual(task.id, task_id)
+            apply_google_drive_file(group, integration, empty, actor_user_id=owner.id, full_sync=False)
+            db.session.commit()
+            info = load_info_payload(task.info, task.link)
+            info["meta"]["google_drive"]["missing_since"] = (datetime.utcnow() - timedelta(minutes=3)).isoformat()
+            task.info = normalize_info_payload(info, task.link)
+            db.session.commit()
+            from dataclasses import replace
+            # Repeated cached snapshots cannot confirm a deletion.
+            result = apply_google_drive_file(group, integration, replace(empty, docx_downloaded=False), actor_user_id=owner.id, full_sync=False)
+            db.session.commit()
+            self.assertEqual(len(result.deleted_tasks), 0)
+            result = apply_google_drive_file(group, integration, empty, actor_user_id=owner.id, full_sync=False)
+            db.session.commit()
+            self.assertEqual(len(result.deleted_tasks), 1)
+            self.assertEqual(Task.query.filter_by(group_id=group.id).count(), 0)
+
     def test_google_drive_fetch_uses_incremental_comment_fields(self):
         class FakeResponse:
             def __init__(self, payload):

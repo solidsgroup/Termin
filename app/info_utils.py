@@ -88,6 +88,7 @@ def _normalize_google_drive_meta(value) -> dict:
         "file_name",
         "comment_id",
         "comment_modified_at",
+        "missing_since",
         "assignee_email",
         "author_name",
         "author_avatar_url",
