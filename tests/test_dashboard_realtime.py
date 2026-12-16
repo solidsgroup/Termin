@@ -1357,6 +1357,46 @@ class DashboardRealtimeTestCase(unittest.TestCase):
                     ensure_google_access_token(account, required_scope=GOOGLE_DRIVE_SCOPE, verify_scope=True)
             self.assertEqual(account.scopes, "openid")
 
+    def test_google_drive_word_mentions_resolve_identity_and_reassign(self):
+        from tests.test_docx_comments import document, ROOT
+        from app.docx_comments import DOCX_MIME
+        from types import SimpleNamespace
+        with self.app.app_context():
+            owner = self.create_user("word-owner@example.com")
+            first = self.create_user("first@example.com")
+            second = self.create_user("second@example.com")
+            db.session.add(UserEmail(user_id=first.id, email="first.alias@example.com", is_primary=False))
+            db.session.add(ExternalIdentity(user_id=second.id, provider="google", provider_user_id="word-identity", email="second.alias@example.com"))
+            project = self.create_project(owner)
+            group = Group(project_id=project.id, name="Revision.docx", specialty_type="google_drive")
+            db.session.add(group); db.session.flush()
+            integration = GoogleDriveIntegration(group_id=group.id, authorized_user_id=owner.id, file_id="word-assign-12345", file_name=group.name)
+            db.session.add(integration); db.session.commit()
+            task_id = None
+            for text, expected in [
+                ("@FIRST.ALIAS@example.com Fix the figure", first.id),
+                ("@second.alias@example.com Fix the figure", second.id),
+                ("@first@example.com Fix the figure", first.id),
+                ("@first@example.com @second@example.com Fix the figure", None),
+                ("Fix the figure", None),
+            ]:
+                source = ROOT.replace('Fix the figure', text)
+                with patch('app.google_drive_sync._drive_get', side_effect=[
+                    {'mimeType': DOCX_MIME, 'name': group.name}, {'comments': []}, document(source),
+                ]):
+                    file = fetch_google_drive_file(SimpleNamespace(), integration.file_id)
+                apply_google_drive_file(group, integration, file, actor_user_id=owner.id, full_sync=False)
+                db.session.commit()
+                task = Task.query.filter_by(group_id=group.id).one()
+                if task_id is None:
+                    task_id = task.id
+                self.assertEqual(task.id, task_id)
+                assignments = Assignment.query.filter_by(task_id=task.id).all()
+                self.assertEqual([a.user_id for a in assignments], [expected] if expected else [])
+                if expected:
+                    self.assertEqual(task.title, 'Fix the figure')
+                    self.assertIsNone(assignments[0].email)
+
     def test_google_drive_fetch_uses_incremental_comment_fields(self):
         class FakeResponse:
             def __init__(self, payload):

@@ -128,3 +128,10 @@ class DocxCommentsTests(TestCase):
         self.assertTrue(result.docx_downloaded)
         self.assertIn('table',result.comments[0].content)
         _docx_cache.clear()
+
+    def test_word_email_mentions_ignore_bare_addresses_and_reply_mentions(self):
+        root = ROOT.replace('Fix the figure', '@FIRST@example.com, @first@example.com fix it; contact unrelated@example.com')
+        reply = REPLY.replace('Done', '@second@example.com Done')
+        rows = read_docx_comments(document(root + reply, EXTENDED))
+        self.assertEqual(rows[0]['mentionedEmailAddresses'], ['first@example.com'])
+        self.assertEqual(rows[0]['replies'][0]['mentionedEmailAddresses'], ['second@example.com'])
