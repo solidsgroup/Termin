@@ -36,7 +36,8 @@ def google_account_has_scope(account: CalendarAccount | None, scope: str) -> boo
     return bool(account and scope in normalize_google_scopes(account.scopes))
 
 
-def ensure_google_access_token(account: CalendarAccount, *, required_scope: str | None = None) -> str:
+def ensure_google_access_token(account: CalendarAccount, *, required_scope: str | None = None,
+                               verify_scope: bool = False) -> str:
     if required_scope and not google_account_has_scope(account, required_scope):
         raise GoogleOAuthError("Reconnect Google Drive to grant Termin access to selected files.")
     if (
@@ -44,7 +45,26 @@ def ensure_google_access_token(account: CalendarAccount, *, required_scope: str 
         and account.token_expires_at
         and account.token_expires_at > datetime.utcnow() + timedelta(seconds=60)
     ):
-        return account.access_token
+        if not verify_scope or not required_scope:
+            return account.access_token
+        try:
+            checked = requests.get("https://oauth2.googleapis.com/tokeninfo",
+                                   params={"access_token": account.access_token}, timeout=10)
+            actual_scopes = normalize_google_scopes(checked.json().get("scope"))
+        except (requests.RequestException, ValueError) as exc:
+            raise GoogleOAuthError("Could not verify Google Drive access. Please retry.") from exc
+        if checked.status_code >= 500 or checked.status_code == 429:
+            raise GoogleOAuthError("Could not verify Google Drive access. Please retry.")
+        if checked.ok and required_scope in actual_scopes:
+            account.scopes = " ".join(sorted(actual_scopes))
+            db.session.commit()
+            return account.access_token
+        # Repair stale permissions saved by earlier versions; a refresh may
+        # still recover a broader grant than the current sign-in-only token.
+        account.access_token = None
+        account.token_expires_at = None
+        account.scopes = " ".join(sorted(actual_scopes))
+        db.session.commit()
     if not account.refresh_token:
         raise GoogleOAuthError("Google authorization expired. Reconnect Google Drive.")
 
@@ -73,6 +93,8 @@ def ensure_google_access_token(account: CalendarAccount, *, required_scope: str 
         account.token_expires_at = datetime.utcnow() + timedelta(seconds=int(expires_in))
     returned_scopes = normalize_google_scopes(payload.get("scope"))
     if returned_scopes:
-        account.scopes = " ".join(sorted(normalize_google_scopes(account.scopes) | returned_scopes))
+        account.scopes = " ".join(sorted(returned_scopes))
     db.session.commit()
+    if required_scope and not google_account_has_scope(account, required_scope):
+        raise GoogleOAuthError("Reconnect Google Drive to grant Termin access to selected files.")
     return access_token

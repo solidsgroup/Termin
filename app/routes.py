@@ -1914,7 +1914,7 @@ def google_drive_picker_token():
     if not developer_key or not app_id:
         return {"error": "Google Picker is not configured on this server."}, 503
     try:
-        access_token = ensure_google_access_token(account, required_scope=GOOGLE_DRIVE_SCOPE)
+        access_token = ensure_google_access_token(account, required_scope=GOOGLE_DRIVE_SCOPE, verify_scope=True)
     except GoogleOAuthError as exc:
         return {
             "error": str(exc),

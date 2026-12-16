@@ -1230,7 +1230,11 @@ class DashboardRealtimeTestCase(unittest.TestCase):
             "GOOGLE_PICKER_API_KEY": "test-picker-key",
             "GOOGLE_CLOUD_PROJECT_NUMBER": "123456789",
         }):
-            picker_response = self.client.get("/api/google/drive/picker-token")
+            with patch("app.google_oauth.requests.get") as tokeninfo:
+                tokeninfo.return_value.status_code = 200
+                tokeninfo.return_value.ok = True
+                tokeninfo.return_value.json.return_value = {"scope": "https://www.googleapis.com/auth/drive.file"}
+                picker_response = self.client.get("/api/google/drive/picker-token")
         self.assertEqual(picker_response.status_code, 200)
         self.assertEqual(picker_response.get_json(), {
             "oauth_token": "picker-token",
@@ -1317,6 +1321,41 @@ class DashboardRealtimeTestCase(unittest.TestCase):
             db.session.commit()
             self.assertEqual(len(result.deleted_tasks), 1)
             self.assertEqual(Task.query.filter_by(group_id=group.id).count(), 0)
+
+    def test_google_drive_login_preserves_broader_credentials(self):
+        from app.auth import _upsert_calendar_account
+        with self.app.app_context():
+            user = self.create_user("scope-test@example.com")
+            account = _upsert_calendar_account(user_id=user.id, provider="google", provider_user_id="identity1",
+                access_token="drive-token", refresh_token="drive-refresh", expires_in=3600,
+                scopes="openid https://www.googleapis.com/auth/drive.file")
+            _upsert_calendar_account(user_id=user.id, provider="google", provider_user_id="identity1",
+                access_token="login-token", refresh_token=None, expires_in=3600, scopes="openid")
+            self.assertEqual(account.access_token, "drive-token")
+            self.assertEqual(account.refresh_token, "drive-refresh")
+            _upsert_calendar_account(user_id=user.id, provider="google", provider_user_id="identity2",
+                access_token="other-token", refresh_token=None, expires_in=3600, scopes="openid")
+            self.assertIsNone(account.refresh_token)
+            self.assertEqual(account.scopes, "openid")
+
+    def test_google_drive_picker_repairs_stale_scope_flags(self):
+        from app.google_oauth import ensure_google_access_token, GOOGLE_DRIVE_SCOPE, GoogleOAuthError
+        from types import SimpleNamespace
+        with self.app.app_context():
+            user = self.create_user("picker-scope@example.com")
+            account = CalendarAccount(user_id=user.id, provider="google", access_token="login-token",
+                refresh_token="refresh-token", scopes="openid " + GOOGLE_DRIVE_SCOPE,
+                token_expires_at=datetime.utcnow() + timedelta(hours=1))
+            db.session.add(account); db.session.commit()
+            checked = SimpleNamespace(ok=True, status_code=200, json=lambda: {"scope":"openid"})
+            refreshed = SimpleNamespace(status_code=200, json=lambda: {"access_token":"recovered-token", "scope":"openid " + GOOGLE_DRIVE_SCOPE, "expires_in":3600})
+            with patch("app.google_oauth.requests.get", return_value=checked), patch("app.google_oauth.requests.post", return_value=refreshed):
+                self.assertEqual(ensure_google_access_token(account, required_scope=GOOGLE_DRIVE_SCOPE, verify_scope=True), "recovered-token")
+            refreshed.json = lambda: {"access_token":"still-limited", "scope":"openid", "expires_in":3600}
+            with patch("app.google_oauth.requests.get", return_value=checked), patch("app.google_oauth.requests.post", return_value=refreshed):
+                with self.assertRaises(GoogleOAuthError):
+                    ensure_google_access_token(account, required_scope=GOOGLE_DRIVE_SCOPE, verify_scope=True)
+            self.assertEqual(account.scopes, "openid")
 
     def test_google_drive_fetch_uses_incremental_comment_fields(self):
         class FakeResponse:

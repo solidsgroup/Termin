@@ -111,7 +111,20 @@ class DocxCommentsTests(TestCase):
         responses = [metadata, {'comments': []}, document(), {'version': '1'}]
         with patch('app.google_drive_sync.monotonic', return_value=0), patch('app.google_drive_sync._drive_get', side_effect=responses):
             fetch_google_drive_file(SimpleNamespace(id=99), 'expiry-file-12345')
-        with patch('app.google_drive_sync.monotonic', return_value=301), patch('app.google_drive_sync._drive_get', side_effect=responses):
+        with patch('app.google_drive_sync.monotonic', return_value=31), patch('app.google_drive_sync._drive_get', side_effect=responses):
             result = fetch_google_drive_file(SimpleNamespace(id=99), 'expiry-file-12345')
         self.assertTrue(result.docx_downloaded)
+        _docx_cache.clear()
+
+    def test_manual_refresh_bypasses_cache(self):
+        from app.google_drive_sync import _docx_cache
+        _docx_cache.clear()
+        metadata = {'mimeType': DOCX_MIME, 'version': '1'}
+        responses = [metadata, {'comments': []}, document(ROOT), {'version': '1'}]
+        with patch('app.google_drive_sync._drive_get', side_effect=responses):
+            fetch_google_drive_file(SimpleNamespace(id=99), 'manual-file-12345')
+        with patch('app.google_drive_sync._drive_get', side_effect=[metadata, {'comments': []}, document(ROOT.replace('figure','table')), {'version': '1'}]):
+            result = fetch_google_drive_file(SimpleNamespace(id=99), 'manual-file-12345', force_document_download=True)
+        self.assertTrue(result.docx_downloaded)
+        self.assertIn('table',result.comments[0].content)
         _docx_cache.clear()

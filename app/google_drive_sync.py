@@ -57,7 +57,7 @@ _active_group_lock = Lock()
 _worker_started = False
 _docx_cache = OrderedDict()
 _docx_cache_lock = Lock()
-_DOCX_CACHE_SECONDS = 300
+_DOCX_CACHE_SECONDS = 30
 _DOCX_DELETION_DELAY = timedelta(minutes=2)
 
 
@@ -240,13 +240,13 @@ def _drive_get(account: CalendarAccount, path: str, *, params: dict | None = Non
     return payload
 
 
-def _fetch_docx_comments(account, file_id, metadata):
+def _fetch_docx_comments(account, file_id, metadata, *, force_download=False):
     revision = (metadata.get('version'), metadata.get('modifiedTime'), metadata.get('md5Checksum'))
     key = (getattr(account, 'id', None), file_id, revision)
     cacheable = any(revision)
     with _docx_cache_lock:
         cached = _docx_cache.get(key) if cacheable else None
-        if cached and monotonic() - cached[0] < _DOCX_CACHE_SECONDS:
+        if cached and not force_download and monotonic() - cached[0] < _DOCX_CACHE_SECONDS:
             _docx_cache.move_to_end(key)
             return deepcopy(cached[1]), False
     path = f"/files/{quote(file_id, safe='')}"
@@ -276,6 +276,7 @@ def fetch_google_drive_file(
     file_id: str,
     *,
     modified_since: datetime | None = None,
+    force_document_download: bool = False,
 ) -> GoogleDriveFile:
     normalized_file_id = extract_google_drive_file_id(file_id)
     file_payload = _drive_get(
@@ -315,7 +316,8 @@ def fetch_google_drive_file(
         )
         rows = payload.get("comments") if isinstance(payload.get("comments"), list) else []
         if is_docx and not page_token:
-            embedded, docx_downloaded = _fetch_docx_comments(account, normalized_file_id, file_payload)
+            embedded, docx_downloaded = _fetch_docx_comments(
+                account, normalized_file_id, file_payload, force_download=force_document_download)
             rows = rows + embedded
         for row in rows:
             if not isinstance(row, dict) or not str(row.get("id") or "").strip():
@@ -640,7 +642,8 @@ def refresh_google_drive_group(group: Group, *, full_sync: bool | None = None) -
         if not do_full_sync and group.specialty_last_synced_at:
             modified_since = group.specialty_last_synced_at - GOOGLE_DRIVE_SYNC_OVERLAP
         try:
-            drive_file = fetch_google_drive_file(account, integration.file_id, modified_since=modified_since)
+            drive_file = fetch_google_drive_file(account, integration.file_id, modified_since=modified_since,
+                                                force_document_download=full_sync is True)
         except GoogleDriveSyncError as exc:
             attempted_at = datetime.utcnow()
             next_error = str(exc)[:2000]
