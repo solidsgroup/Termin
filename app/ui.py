@@ -3360,16 +3360,9 @@ def create_group():
     if project.owner_id != user.id and not ProjectMember.query.filter_by(project_id=project.id, user_id=user.id).first():
         return redirect(url_for("ui.dashboard"))
 
-    max_pos = db.session.query(db.func.max(Group.position)).filter_by(project_id=project.id).scalar() or 0
-    palette = _division_palette(getattr(user, "theme_name", None))
-    group = Group(
-        project_id=project.id,
-        name=name,
-        position=max_pos + 1,
-        color=palette[(max_pos) % len(palette)],
-    )
-    db.session.add(group)
-    db.session.flush()
+    from app.routes import add_project_group
+
+    group = add_project_group(user, project, name)
     log_group_history(group, actor=user, action="created")
     db.session.commit()
     emit_group_created(group, actor_user_id=user.id)

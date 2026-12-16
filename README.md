@@ -108,7 +108,7 @@ Open Claude Code, type `/mcp`, select `termin`, and authenticate in the browser.
 
 For other clients and scripts, create a personal token in **Settings > AI assistants** and send it as `Authorization: Bearer <token>`. Keep the token private.
 
-Write tools can edit tasks, assign people, and post comments, but cannot delete tasks, share projects, or invite people.
+Assistants can read projects, groups and their chats; create, edit, move and assign tasks; create and answer polls; respond to volunteer and confirmation requests; add groups; and comment. They can't delete anything, share projects or invite people.
 
 Task listings return `next_offset`; pass it as `offset` with the same filters until it is null to retrieve all pages. Listings are live, so concurrent edits can change page boundaries.
 
