@@ -728,12 +728,20 @@ def _upsert_calendar_account(
         account = CalendarAccount(user_id=user_id, provider=provider)
         db.session.add(account)
 
+    granted_scopes = normalize_google_scopes(scopes)
+    existing_scopes = normalize_google_scopes(account.scopes)
+    same_identity = bool(provider_user_id and account.provider_user_id == provider_user_id)
+    # Signing into Termin requests fewer permissions than connecting Drive.
+    # Keep the existing integration credentials for the same Google identity.
+    if (provider == "google" and same_identity and account.refresh_token
+            and granted_scopes and granted_scopes < existing_scopes):
+        return account
+    if not same_identity:
+        account.refresh_token = None
     account.provider_user_id = provider_user_id
     account.access_token = access_token
     account.refresh_token = refresh_token or account.refresh_token
     account.token_expires_at = expires_at
-    granted_scopes = normalize_google_scopes(scopes)
-    if granted_scopes:
-        account.scopes = " ".join(sorted(normalize_google_scopes(account.scopes) | granted_scopes))
+    account.scopes = " ".join(sorted(granted_scopes))
     db.session.commit()
     return account

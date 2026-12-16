@@ -1936,7 +1936,7 @@ def google_drive_picker_token():
     if not developer_key or not app_id:
         return {"error": "Google Picker is not configured on this server."}, 503
     try:
-        access_token = ensure_google_access_token(account, required_scope=GOOGLE_DRIVE_SCOPE)
+        access_token = ensure_google_access_token(account, required_scope=GOOGLE_DRIVE_SCOPE, verify_scope=True)
     except GoogleOAuthError as exc:
         return {
             "error": str(exc),
@@ -3887,9 +3887,12 @@ def create_task_comment(task_id: int):
         exclude_user_id=user.id,
     )
 
-    queue_task_notifications(task, exclude_user_id=user.id, kind="comment", comment_id=comment.id)
+    actor = _task_notification_actor_payload(user)
+    queue_task_notifications(task, exclude_user_id=user.id, kind="comment", comment_id=comment.id, detail_payload=actor)
     for mentioned_user_id in sorted(mentioned_user_ids):
-        queue_user_notification(user_id=mentioned_user_id, kind="comment", task_id=task.id, comment_id=comment.id)
+        queue_user_notification(
+            user_id=mentioned_user_id, kind="comment", task_id=task.id, comment_id=comment.id, detail_payload=actor,
+        )
 
     db.session.commit()
     comment_count = TaskComment.query.filter_by(task_id=task.id).count()

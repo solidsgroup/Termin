@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from collections import OrderedDict
+from copy import deepcopy
+from hashlib import md5
 from datetime import datetime, timedelta, timezone
 import re
 from threading import Lock, Thread
-from time import perf_counter, sleep
+from time import perf_counter, sleep, monotonic
 from urllib.parse import parse_qs, quote, urlparse
 
 import requests
@@ -12,6 +15,7 @@ from flask import current_app
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.extensions import db
+from app.docx_comments import DOCX_MIME, MAX_DOCUMENT_BYTES, read_docx_comments
 from app.google_oauth import GOOGLE_DRIVE_SCOPE, GoogleOAuthError, ensure_google_access_token
 from app.identity import find_user_by_email, normalize_email
 from app.info_utils import load_info_payload, normalize_info_payload
@@ -51,6 +55,10 @@ _TERMIN_DUE_META_KEYS = {
 _active_group_ids: set[int] = set()
 _active_group_lock = Lock()
 _worker_started = False
+_docx_cache = OrderedDict()
+_docx_cache_lock = Lock()
+_DOCX_CACHE_SECONDS = 30
+_DOCX_DELETION_DELAY = timedelta(minutes=2)
 
 
 class GoogleDriveSyncError(RuntimeError):
@@ -58,6 +66,10 @@ class GoogleDriveSyncError(RuntimeError):
 
 
 class GoogleDriveSyncBusy(GoogleDriveSyncError):
+    pass
+
+
+class _DriveRevisionChanged(GoogleDriveSyncError):
     pass
 
 
@@ -73,7 +85,7 @@ class GoogleDriveComment:
     modified_at: datetime | None
     resolved: bool
     deleted: bool
-    assignee_email: str
+    assignee_emails: tuple[str, ...]
     author_name: str
     author_avatar_url: str
     quoted_content: str
@@ -87,6 +99,9 @@ class GoogleDriveFile:
     mime_type: str
     web_view_link: str
     comments: tuple[GoogleDriveComment, ...]
+    complete_snapshot: bool = False
+    docx_downloaded: bool = False
+    docx_checksum_verified: bool = False
 
 
 @dataclass
@@ -151,23 +166,37 @@ def _google_timestamp(value: datetime) -> str:
     return value.replace(tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _comment_assignee_email(payload: dict) -> str:
+# Drive can expose mentions as structured addresses or as literal text in Office files.
+_EMAIL_ADDRESS = r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
+_EMAIL_MENTION = re.compile(rf"(?<![\w@])@(?:\[({_EMAIL_ADDRESS})\]|({_EMAIL_ADDRESS}))")
+
+
+def _comment_assignee_emails(payload: dict, replies: tuple[dict, ...]) -> tuple[str, ...]:
     explicit = normalize_email(payload.get("assigneeEmailAddress"))
-    if explicit:
-        return explicit
+    addresses = {explicit: None} if explicit else {}
+    for item in (payload, *replies):
+        if item.get("deleted"):
+            continue
+        mentioned = item.get("mentionedEmailAddresses")
+        emails = list(mentioned) if isinstance(mentioned, list) else []
+        for match in _EMAIL_MENTION.finditer(item.get("content") or ""):
+            emails.append(match.group(1) or match.group(2))
+        for email in emails:
+            if normalized := normalize_email(email):
+                addresses[normalized] = None
+    return tuple(addresses)
 
-    mentioned = payload.get("mentionedEmailAddresses")
-    if not isinstance(mentioned, list):
-        return ""
-    candidates = {
-        normalized
-        for value in mentioned
-        if (normalized := normalize_email(value))
-    }
-    return next(iter(candidates)) if len(candidates) == 1 else ""
+
+def _comment_resolved(row: dict, replies: tuple[dict, ...]) -> bool:
+    if "resolved" in row:
+        return bool(row["resolved"])
+    for reply in reversed(replies):
+        if not reply.get("deleted") and reply.get("action") in {"resolve", "reopen"}:
+            return reply["action"] == "resolve"
+    return False
 
 
-def _drive_get(account: CalendarAccount, path: str, *, params: dict | None = None) -> dict:
+def _drive_get(account: CalendarAccount, path: str, *, params: dict | None = None, media=False) -> dict | bytes:
     try:
         token = ensure_google_access_token(account, required_scope=GOOGLE_DRIVE_SCOPE)
     except GoogleOAuthError as exc:
@@ -178,14 +207,16 @@ def _drive_get(account: CalendarAccount, path: str, *, params: dict | None = Non
         try:
             response = requests.get(
                 url,
-                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/octet-stream" if media else "application/json"},
                 params=params,
                 timeout=(5, 20),
+                **({"stream": True} if media else {}),
             )
         except requests.RequestException as exc:
             raise GoogleDriveSyncError("Could not connect to Google Drive.") from exc
         if response.status_code != 401 or attempt:
             break
+        response.close()
         account.access_token = None
         account.token_expires_at = None
         try:
@@ -194,15 +225,31 @@ def _drive_get(account: CalendarAccount, path: str, *, params: dict | None = Non
             raise GoogleDriveAuthorizationRequired(str(exc)) from exc
 
     if response.status_code in {401, 403}:
+        response.close()
         raise GoogleDriveAuthorizationRequired(
             "Termin cannot access this file. Reconnect Google Drive, then choose the file with Google Picker."
         )
     if response.status_code == 404:
+        response.close()
         raise GoogleDriveSyncError("The Google Drive file no longer exists or is not accessible.")
     if response.status_code == 429 or response.status_code >= 500:
+        response.close()
         raise GoogleDriveSyncError("Google Drive is temporarily unavailable. Termin will retry automatically.")
     if response.status_code >= 400:
+        response.close()
         raise GoogleDriveSyncError(f"Google Drive returned HTTP {response.status_code}.")
+    if media:
+        try:
+            content = bytearray()
+            for chunk in response.iter_content(65536):
+                content.extend(chunk)
+                if len(content) > MAX_DOCUMENT_BYTES:
+                    raise GoogleDriveSyncError("Word document exceeds the 32 MB comment-import limit.")
+            return bytes(content)
+        except requests.RequestException as exc:
+            raise GoogleDriveSyncError("Could not download Word document comments.") from exc
+        finally:
+            response.close()
     try:
         payload = response.json()
     except ValueError as exc:
@@ -212,21 +259,77 @@ def _drive_get(account: CalendarAccount, path: str, *, params: dict | None = Non
     return payload
 
 
+def _fetch_docx_comments(account, file_id, metadata, *, force_download=False):
+    revision = (metadata.get('version'), metadata.get('modifiedTime'), metadata.get('md5Checksum'))
+    key = (getattr(account, 'id', None), file_id, revision)
+    cacheable = any(revision)
+    with _docx_cache_lock:
+        cached = _docx_cache.get(key) if cacheable else None
+        if cached and not force_download and monotonic() - cached[0] < _DOCX_CACHE_SECONDS:
+            _docx_cache.move_to_end(key)
+            return deepcopy(cached[1]), False
+    path = f"/files/{quote(file_id, safe='')}"
+    document = _drive_get(account, path, params={'alt': 'media'}, media=True)
+    checksum = metadata.get('md5Checksum')
+    if checksum and md5(document, usedforsecurity=False).hexdigest() != checksum:
+        # Office autosave can serve different revisions from files.get and alt=media.
+        revision_id = metadata.get('headRevisionId')
+        mismatch = 'The Word download does not match its revision. Termin will retry automatically.'
+        if not revision_id:
+            raise _DriveRevisionChanged(mismatch)
+        revision_path = f"{path}/revisions/{quote(revision_id, safe='')}"
+        document = _drive_get(account, revision_path, params={'alt': 'media'}, media=True)
+        if md5(document, usedforsecurity=False).hexdigest() != checksum:
+            raise _DriveRevisionChanged(mismatch)
+    if cacheable:
+        after = _drive_get(account, path, params={'fields': 'version,modifiedTime,md5Checksum'})
+        if revision != (after.get('version'), after.get('modifiedTime'), after.get('md5Checksum')):
+            raise _DriveRevisionChanged('The Word document changed during download. Termin will retry automatically.')
+    try:
+        comments = read_docx_comments(document)
+    except ValueError as exc:
+        raise GoogleDriveSyncError(str(exc)) from exc
+    if cacheable:
+        with _docx_cache_lock:
+            _docx_cache[key] = (monotonic(), deepcopy(comments))
+            _docx_cache.move_to_end(key)
+            while len(_docx_cache) > 16:
+                _docx_cache.popitem(last=False)
+    return comments, True
+
+
 def fetch_google_drive_file(
     account: CalendarAccount,
     file_id: str,
     *,
     modified_since: datetime | None = None,
+    force_document_download: bool = False,
 ) -> GoogleDriveFile:
     normalized_file_id = extract_google_drive_file_id(file_id)
+    try:
+        return _fetch_drive_snapshot(account, normalized_file_id, modified_since, force_document_download)
+    except _DriveRevisionChanged:
+        # A save raced the poll. Retry against fresh metadata before entering error backoff.
+        return _fetch_drive_snapshot(account, normalized_file_id, modified_since, True)
+
+
+def _fetch_drive_snapshot(
+    account: CalendarAccount, normalized_file_id: str, modified_since: datetime | None, force_document_download: bool,
+) -> GoogleDriveFile:
     file_payload = _drive_get(
         account,
         f"/files/{quote(normalized_file_id, safe='')}",
-        params={"fields": "id,name,mimeType,webViewLink"},
+        params={"fields": "id,name,mimeType,webViewLink,version,modifiedTime,md5Checksum,headRevisionId"},
     )
     name = str(file_payload.get("name") or "Google Drive file").strip()[:255]
+    is_docx = file_payload.get("mimeType") == DOCX_MIME
+    # Embedded comments have no incremental API; reconcile the whole snapshot,
+    # including Drive comments, so removed Word comments are removed from Termin.
+    if is_docx:
+        modified_since = None
     web_view_link = str(file_payload.get("webViewLink") or "").strip()
     comments: list[GoogleDriveComment] = []
+    docx_downloaded = False
     page_token = ""
     for _ in range(100):
         params = {
@@ -236,7 +339,7 @@ def fetch_google_drive_file(
                 "nextPageToken,comments(id,content,createdTime,modifiedTime,resolved,deleted,"
                 "quotedFileContent(value,mimeType),author(displayName,photoLink,me),assigneeEmailAddress,"
                 "mentionedEmailAddresses,"
-                "replies(id,content,createdTime,modifiedTime,deleted,author(displayName,photoLink,me)))"
+                "replies(id,content,createdTime,modifiedTime,action,deleted,mentionedEmailAddresses,author(displayName,photoLink,me)))"
             ),
         }
         if modified_since:
@@ -249,6 +352,10 @@ def fetch_google_drive_file(
             params=params,
         )
         rows = payload.get("comments") if isinstance(payload.get("comments"), list) else []
+        if is_docx and not page_token:
+            embedded, docx_downloaded = _fetch_docx_comments(
+                account, normalized_file_id, file_payload, force_download=force_document_download)
+            rows = rows + embedded
         for row in rows:
             if not isinstance(row, dict) or not str(row.get("id") or "").strip():
                 continue
@@ -261,9 +368,9 @@ def fetch_google_drive_file(
                     content=str(row.get("content") or "").strip(),
                     created_at=_parse_google_datetime(row.get("createdTime")),
                     modified_at=_parse_google_datetime(row.get("modifiedTime")),
-                    resolved=bool(row.get("resolved")),
+                    resolved=_comment_resolved(row, replies),
                     deleted=bool(row.get("deleted")),
-                    assignee_email=_comment_assignee_email(row),
+                    assignee_emails=_comment_assignee_emails(row, replies),
                     author_name=str(author.get("displayName") or "").strip(),
                     author_avatar_url=str(author.get("photoLink") or "").strip(),
                     quoted_content=str(quoted_content.get("value") or "").strip(),
@@ -283,19 +390,15 @@ def fetch_google_drive_file(
         mime_type=str(file_payload.get("mimeType") or "").strip(),
         web_view_link=web_view_link,
         comments=tuple(comments),
+        complete_snapshot=is_docx,
+        docx_downloaded=docx_downloaded,
+        docx_checksum_verified=docx_downloaded and bool(file_payload.get("md5Checksum")),
     )
 
 
 def _comment_content(comment: GoogleDriveComment) -> str:
     content = str(comment.content or "")
-    assignee_email = normalize_email(comment.assignee_email)
-    if not assignee_email:
-        return content.strip()
-    mention_pattern = re.compile(
-        rf"(?<![\w@])@{re.escape(assignee_email)}(?=$|[\s,.;:!?\)\]\}}])",
-        re.IGNORECASE,
-    )
-    cleaned = mention_pattern.sub("", content)
+    cleaned = _EMAIL_MENTION.sub("", content)
     cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
     cleaned = re.sub(r"(?m)^[ \t]+", "", cleaned)
     return cleaned.strip()
@@ -343,38 +446,38 @@ def _comment_info(comment: GoogleDriveComment, drive_file: GoogleDriveFile, task
         "comment_id": comment.comment_id,
         "comment_modified_at": comment.modified_at.isoformat() if comment.modified_at else None,
         "resolved": comment.resolved,
-        "assignee_email": comment.assignee_email or None,
+        "assignee_email": comment.assignee_emails[0] if comment.assignee_emails else None,
+        "assignee_emails": list(comment.assignee_emails),
         "author_name": comment.author_name or None,
         "author_avatar_url": comment.author_avatar_url or None,
     }
-    if not comment.assignee_email:
+    if not comment.assignee_emails:
         meta["assignee_mode"] = "none"
     links = [drive_file.web_view_link] if drive_file.web_view_link else []
     return normalize_info_payload({"links": links, "meta": meta}, drive_file.web_view_link or None)
 
 
-def _assignment_signature(task_id: int) -> tuple[tuple[int | None, str, str], ...]:
-    rows = Assignment.query.filter_by(task_id=task_id).order_by(Assignment.id.asc()).all()
-    return tuple((row.user_id, normalize_email(row.email), str(row.status or "assigned")) for row in rows)
+def _sync_comment_assignees(task: Task, emails: tuple[str, ...]) -> bool:
+    desired = {}
+    for email in emails:
+        user = find_user_by_email(email)
+        identity = (user.id, "") if user else (None, email)
+        desired[identity] = None
 
-
-def _sync_comment_assignee(task: Task, email: str) -> bool:
-    normalized = normalize_email(email)
-    matched_user = find_user_by_email(normalized) if normalized else None
-    desired = ((matched_user.id if matched_user else None, "" if matched_user else normalized, "assigned"),) if normalized else ()
-    if _assignment_signature(task.id) == desired:
-        return False
-    Assignment.query.filter_by(task_id=task.id).delete(synchronize_session=False)
-    if normalized:
-        db.session.add(
-            Assignment(
-                task_id=task.id,
-                user_id=matched_user.id if matched_user else None,
-                email=None if matched_user else normalized,
-                status="assigned",
-            )
-        )
-    return True
+    changed = False
+    for row in Assignment.query.filter_by(task_id=task.id).order_by(Assignment.id).all():
+        identity = (row.user_id, normalize_email(row.email))
+        if identity not in desired:
+            db.session.delete(row)
+            changed = True
+            continue
+        del desired[identity]
+        if row.status != "assigned":
+            row.status = "assigned"
+            changed = True
+    for user_id, email in desired:
+        db.session.add(Assignment(task_id=task.id, user_id=user_id, email=email or None, status="assigned"))
+    return changed or bool(desired)
 
 
 def _delete_drive_task(task: Task, link: GoogleDriveCommentLink) -> None:
@@ -407,6 +510,7 @@ def apply_google_drive_file(
     actor_user_id: int,
     full_sync: bool,
 ) -> GoogleDriveSyncResult:
+    full_sync = full_sync or drive_file.complete_snapshot
     if not group.id:
         db.session.flush()
     now = datetime.utcnow()
@@ -477,7 +581,7 @@ def apply_google_drive_file(
             if getattr(task, attribute) != value:
                 setattr(task, attribute, value)
                 changed = True
-        if _sync_comment_assignee(task, comment.assignee_email):
+        if _sync_comment_assignees(task, comment.assignee_emails):
             changed = True
         if changed:
             task.updated_at = now
@@ -494,6 +598,20 @@ def apply_google_drive_file(
                 continue
             task = db.session.get(Task, link.task_id)
             if task:
+                if comment_id.startswith('docx:') and not drive_file.docx_checksum_verified:
+                    # Cached omissions are not independent confirmations. Persist
+                    # the first observation so restarts cannot bypass the grace period.
+                    if not drive_file.docx_downloaded:
+                        continue
+                    info = load_info_payload(task.info, task.link)
+                    meta = info.setdefault('meta', {}).setdefault('google_drive', {})
+                    missing_since = _parse_google_datetime(meta.get('missing_since'))
+                    if missing_since is None:
+                        meta['missing_since'] = now.isoformat()
+                        task.info = normalize_info_payload(info, task.link)
+                        continue
+                    if now - missing_since < _DOCX_DELETION_DELAY:
+                        continue
                 result.deleted_tasks.append(task)
                 _delete_drive_task(task, link)
             else:
@@ -555,7 +673,8 @@ def refresh_google_drive_group(group: Group, *, full_sync: bool | None = None) -
         if not do_full_sync and group.specialty_last_synced_at:
             modified_since = group.specialty_last_synced_at - GOOGLE_DRIVE_SYNC_OVERLAP
         try:
-            drive_file = fetch_google_drive_file(account, integration.file_id, modified_since=modified_since)
+            drive_file = fetch_google_drive_file(account, integration.file_id, modified_since=modified_since,
+                                                force_document_download=full_sync is True)
         except GoogleDriveSyncError as exc:
             attempted_at = datetime.utcnow()
             next_error = str(exc)[:2000]

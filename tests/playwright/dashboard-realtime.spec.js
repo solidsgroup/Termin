@@ -2455,7 +2455,10 @@ test.describe('dashboard and realtime flows', () => {
     await expect(ownerPage.locator(`[data-task-row-id="${dependentTask.id}"]`)).toHaveAttribute('data-status-state', 'prereq');
     await steps.step('Start with a dependent task blocked by a prerequisite task that still exists in the Tree board.', ownerPage);
 
+    await ownerPage.evaluate(id => window.__openTaskDrawer(id), prerequisiteTask.id);
+    await expect(ownerPage.locator('#discussion-drawer')).toHaveClass(/open/);
     await deleteTask(memberPage, prerequisiteTask.id);
+    await expect(ownerPage.locator('#discussion-drawer')).not.toHaveClass(/open/);
     await expect(ownerPage.locator(`[data-task-row-id="${prerequisiteTask.id}"]`)).toHaveCount(0);
     await expect(ownerPage.locator(`[data-task-row-id="${dependentTask.id}"]`)).toHaveAttribute('data-status-state', 'open');
     await expect(ownerPage.locator(`[data-task-row-id="${dependentTask.id}"] [data-status-cell="1"]`)).toHaveAttribute('data-status-state', 'open');

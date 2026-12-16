@@ -256,6 +256,37 @@ class DashboardRealtimeTestCase(unittest.TestCase):
         self.login(self.client, outsider_id)
         self.assertEqual(self.client.get(url).status_code, 403)
 
+    def test_task_comment_push_names_the_author_for_participants_and_mentions(self):
+        with self.app.app_context():
+            author = self.create_user("author@example.com", "Abhijith")
+            recipient = self.create_user("recipient@example.com")
+            mentioned = self.create_user("mentioned@example.com")
+            project = self.create_project(author, direct_peer=mentioned)
+            db.session.add(ProjectMember(project_id=project.id, user_id=recipient.id))
+            task = self.create_task(project, "Review", creator=author)
+            self.add_assignment(task, user=recipient)
+            guest = CollaboratorProfile(email="guest@example.com", display_name="Priya", access_token="guest-token")
+            db.session.add(guest)
+            self.add_assignment(task, email=guest.email)
+            task_id, author_id, recipient_id, mentioned_id = task.id, author.id, recipient.id, mentioned.id
+
+        self.login(self.client, author_id)
+        with patch("app.realtime.send_web_push_notification") as send:
+            response = self.client.post(f"/api/tasks/{task_id}/comments", json={"body": "Hello @{mentioned@example.com}"})
+            self.assertEqual(response.status_code, 201)
+            self.assertCountEqual(
+                [(call.kwargs["user_id"], call.kwargs["payload"]["title"]) for call in send.call_args_list],
+                [(recipient_id, "Abhijith commented"), (mentioned_id, "Abhijith commented")],
+            )
+
+            send.reset_mock()
+            response = self.app.test_client().post(f"/collaborators/guest-token/tasks/{task_id}/comments", json={"body": "Thanks"})
+            self.assertEqual(response.status_code, 201)
+            self.assertCountEqual(
+                [(call.kwargs["user_id"], call.kwargs["payload"]["title"]) for call in send.call_args_list],
+                [(author_id, "Priya commented"), (recipient_id, "Priya commented")],
+            )
+
     def test_chat_figures_follow_discussion_access_and_comment_lifetime(self):
         with self.app.app_context():
             owner = self.create_user("owner@example.com")
@@ -1035,7 +1066,7 @@ class DashboardRealtimeTestCase(unittest.TestCase):
                         modified_at=datetime(2026, 9, 1, 12, 30),
                         resolved=False,
                         deleted=False,
-                        assignee_email=alternate_assignee_email,
+                        assignee_emails=(alternate_assignee_email,),
                         author_name="Reviewer",
                         author_avatar_url="https://example.com/reviewer.png",
                         quoted_content="Old abstract",
@@ -1048,7 +1079,7 @@ class DashboardRealtimeTestCase(unittest.TestCase):
                         modified_at=datetime(2026, 9, 1, 13, 0),
                         resolved=True,
                         deleted=False,
-                        assignee_email="",
+                        assignee_emails=(),
                         author_name="Editor",
                         author_avatar_url="",
                         quoted_content="Figure 2",
@@ -1131,6 +1162,15 @@ class DashboardRealtimeTestCase(unittest.TestCase):
             self.assertEqual(unchanged_result.updated_tasks, [])
             self.assertEqual(Group.query.get(group.id).updated_at, group_version_after_change)
 
+            from dataclasses import replace
+            tombstone = replace(resolved_comment, deleted=True, content="")
+            removed = apply_google_drive_file(group, integration, replace(incremental_file, comments=(tombstone,)),
+                                              actor_user_id=owner.id, full_sync=False)
+            db.session.commit()
+            self.assertEqual([task.id for task in removed.deleted_tasks], [first_task_id])
+            self.assertIsNone(db.session.get(Task, first_task_id))
+            self.assertIsNotNone(db.session.get(Task, second_task_id))
+
             empty_full_file = GoogleDriveFile(
                 file_id=initial_file.file_id,
                 name=initial_file.name,
@@ -1146,7 +1186,7 @@ class DashboardRealtimeTestCase(unittest.TestCase):
                 full_sync=True,
             )
             db.session.commit()
-            self.assertEqual({task.id for task in removed_result.deleted_tasks}, {first_task_id, second_task_id})
+            self.assertEqual({task.id for task in removed_result.deleted_tasks}, {second_task_id})
             self.assertEqual(Task.query.filter_by(group_id=group.id).count(), 0)
             self.assertEqual(GoogleDriveCommentLink.query.filter_by(group_id=group.id).count(), 0)
 
@@ -1222,7 +1262,7 @@ class DashboardRealtimeTestCase(unittest.TestCase):
                     modified_at=datetime(2026, 9, 3, 10, 0),
                     resolved=False,
                     deleted=False,
-                    assignee_email="",
+                    assignee_emails=(),
                     author_name="Reviewer",
                     author_avatar_url="",
                     quoted_content="",
@@ -1263,7 +1303,11 @@ class DashboardRealtimeTestCase(unittest.TestCase):
             "GOOGLE_PICKER_API_KEY": "test-picker-key",
             "GOOGLE_CLOUD_PROJECT_NUMBER": "123456789",
         }):
-            picker_response = self.client.get("/api/google/drive/picker-token")
+            with patch("app.google_oauth.requests.get") as tokeninfo:
+                tokeninfo.return_value.status_code = 200
+                tokeninfo.return_value.ok = True
+                tokeninfo.return_value.json.return_value = {"scope": "https://www.googleapis.com/auth/drive.file"}
+                picker_response = self.client.get("/api/google/drive/picker-token")
         self.assertEqual(picker_response.status_code, 200)
         self.assertEqual(picker_response.get_json(), {
             "oauth_token": "picker-token",
@@ -1284,6 +1328,195 @@ class DashboardRealtimeTestCase(unittest.TestCase):
         call_kwargs = authorize_redirect.call_args.kwargs
         self.assertEqual(call_kwargs["prompt"], "select_account consent")
         self.assertIn("https://www.googleapis.com/auth/drive.file", call_kwargs["scope"])
+
+    def test_drive_refresh_resolves_reopens_and_deletes_word_task_on_verified_revision(self):
+        from hashlib import md5
+        from app.docx_comments import DOCX_MIME
+        from tests.test_docx_comments import document, ROOT
+
+        with self.app.app_context():
+            owner = self.create_user("drive@example.com")
+            project = self.create_project(owner)
+            group = Group(project_id=project.id, name="Review", specialty_type="google_drive")
+            db.session.add(group)
+            db.session.flush()
+            db.session.add(GoogleDriveIntegration(group_id=group.id, authorized_user_id=owner.id,
+                                                  file_id="verified-file-12345", file_name=group.name))
+            db.session.add(CalendarAccount(user_id=owner.id, provider="google"))
+            db.session.commit()
+            group_id, owner_id = group.id, owner.id
+        self.login(self.client, owner_id)
+        socket = socketio.test_client(self.app, flask_test_client=self.client)
+        self.addCleanup(socket.disconnect)
+        task_id = None
+        previous_content = None
+        for version, state in enumerate(("open", "complete", "open", "deleted"), start=1):
+            done = int(state == "complete")
+            content = document(ROOT, f'<w15:commentEx w15:paraId="B" w15:done="{done}"/>') if state != "deleted" else document()
+            revision = {"version": str(version), "md5Checksum": md5(content, usedforsecurity=False).hexdigest()}
+            responses = [dict(revision, mimeType=DOCX_MIME, headRevisionId=str(version)), {"comments": []}]
+            if state == "complete":
+                responses.append(previous_content)  # files.get served the bytes from before resolution.
+            responses.extend((content, revision))
+            with patch("app.google_drive_sync._drive_get", side_effect=responses) as drive_get:
+                response = self.client.post(f"/api/groups/{group_id}/google-drive/refresh")
+            self.assertEqual(response.status_code, 200, response.data)
+            payload = response.get_json()
+            if state == "complete":
+                self.assertTrue(drive_get.call_args_list[3].args[1].endswith("/revisions/2"))
+            if state == "deleted":
+                self.assertEqual(payload["removed_task_ids"], [task_id])
+                self.assertEqual(self.client.get(f"/api/tasks/{task_id}").status_code, 404)
+                deleted = [event["args"][0] for event in socket.get_received() if event["name"] == "task_updated"]
+                self.assertTrue(any(event["action"] == "deleted" and event["task"]["id"] == task_id for event in deleted))
+            else:
+                task, = payload["tasks"]
+                task_id = task_id or task["id"]
+                self.assertEqual((task["id"], task["status"]), (task_id, state))
+                self.assertEqual(task["status_meta"]["task_status_state"], state)
+            previous_content = content
+
+    def test_google_drive_docx_snapshot_reconciles_on_incremental_poll(self):
+        with self.app.app_context():
+            owner = self.create_user("word-sync@example.com", "Reviewer")
+            project = self.create_project(owner)
+            group = Group(project_id=project.id, name="Revision.docx", specialty_type="google_drive")
+            db.session.add(group)
+            db.session.flush()
+            integration = GoogleDriveIntegration(group_id=group.id, file_id="word-file-12345",
+                                                 file_name=group.name, authorized_user_id=owner.id)
+            db.session.add(integration)
+            comment = GoogleDriveComment(
+                comment_id="docx:0", content="Revise figure", created_at=None, modified_at=None,
+                resolved=False, deleted=False, assignee_emails=(), author_name="Reviewer",
+                author_avatar_url="", quoted_content="", replies=(),
+            )
+            file = GoogleDriveFile(file_id=integration.file_id, name=group.name,
+                                   mime_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                   web_view_link="", comments=(comment,), complete_snapshot=True)
+            result = apply_google_drive_file(group, integration, file, actor_user_id=owner.id, full_sync=False)
+            db.session.commit()
+            self.assertEqual(len(result.created_tasks), 1)
+            self.assertTrue(result.full_sync)
+            result = apply_google_drive_file(group, integration, file, actor_user_id=owner.id, full_sync=False)
+            db.session.commit()
+            self.assertEqual(len(result.created_tasks), 0)
+            from dataclasses import replace
+            task = Task.query.filter_by(group_id=group.id).one()
+            original_id = task.id
+            edited = replace(comment, content="Revise both figures", replies=({"content": "Fixed", "author": {"displayName": "Author"}},))
+            for resolved in (False, True, False):
+                updated = replace(file, comments=(replace(edited, resolved=resolved),))
+                apply_google_drive_file(group, integration, updated, actor_user_id=owner.id, full_sync=False)
+                db.session.commit()
+                task = Task.query.filter_by(group_id=group.id).one()
+                self.assertEqual(task.id, original_id)
+                self.assertEqual(task.status, "complete" if resolved else "open")
+                self.assertIn("Fixed", task.description)
+                self.assertEqual(task.title, "Revise both figures")
+            empty = GoogleDriveFile(file_id=file.file_id, name=file.name, mime_type=file.mime_type,
+                                    web_view_link="", comments=(), complete_snapshot=True, docx_downloaded=True)
+            result = apply_google_drive_file(group, integration, empty, actor_user_id=owner.id, full_sync=False)
+            db.session.commit()
+            self.assertEqual(len(result.deleted_tasks), 0)
+            task = Task.query.filter_by(group_id=group.id).one()
+            task_id = task.id
+            # A reappearance clears the pending deletion and preserves the task.
+            apply_google_drive_file(group, integration, file, actor_user_id=owner.id, full_sync=False)
+            db.session.commit()
+            self.assertNotIn("missing_since", load_info_payload(task.info, task.link)["meta"]["google_drive"])
+            self.assertEqual(task.id, task_id)
+            apply_google_drive_file(group, integration, empty, actor_user_id=owner.id, full_sync=False)
+            db.session.commit()
+            info = load_info_payload(task.info, task.link)
+            info["meta"]["google_drive"]["missing_since"] = (datetime.utcnow() - timedelta(minutes=3)).isoformat()
+            task.info = normalize_info_payload(info, task.link)
+            db.session.commit()
+            from dataclasses import replace
+            # Repeated cached snapshots cannot confirm a deletion.
+            result = apply_google_drive_file(group, integration, replace(empty, docx_downloaded=False), actor_user_id=owner.id, full_sync=False)
+            db.session.commit()
+            self.assertEqual(len(result.deleted_tasks), 0)
+            result = apply_google_drive_file(group, integration, empty, actor_user_id=owner.id, full_sync=False)
+            db.session.commit()
+            self.assertEqual(len(result.deleted_tasks), 1)
+            self.assertEqual(Task.query.filter_by(group_id=group.id).count(), 0)
+
+    def test_google_drive_login_preserves_broader_credentials(self):
+        from app.auth import _upsert_calendar_account
+        with self.app.app_context():
+            user = self.create_user("scope-test@example.com")
+            account = _upsert_calendar_account(user_id=user.id, provider="google", provider_user_id="identity1",
+                access_token="drive-token", refresh_token="drive-refresh", expires_in=3600,
+                scopes="openid https://www.googleapis.com/auth/drive.file")
+            _upsert_calendar_account(user_id=user.id, provider="google", provider_user_id="identity1",
+                access_token="login-token", refresh_token=None, expires_in=3600, scopes="openid")
+            self.assertEqual(account.access_token, "drive-token")
+            self.assertEqual(account.refresh_token, "drive-refresh")
+            _upsert_calendar_account(user_id=user.id, provider="google", provider_user_id="identity2",
+                access_token="other-token", refresh_token=None, expires_in=3600, scopes="openid")
+            self.assertIsNone(account.refresh_token)
+            self.assertEqual(account.scopes, "openid")
+
+    def test_google_drive_picker_repairs_stale_scope_flags(self):
+        from app.google_oauth import ensure_google_access_token, GOOGLE_DRIVE_SCOPE, GoogleOAuthError
+        from types import SimpleNamespace
+        with self.app.app_context():
+            user = self.create_user("picker-scope@example.com")
+            account = CalendarAccount(user_id=user.id, provider="google", access_token="login-token",
+                refresh_token="refresh-token", scopes="openid " + GOOGLE_DRIVE_SCOPE,
+                token_expires_at=datetime.utcnow() + timedelta(hours=1))
+            db.session.add(account); db.session.commit()
+            checked = SimpleNamespace(ok=True, status_code=200, json=lambda: {"scope":"openid"})
+            refreshed = SimpleNamespace(status_code=200, json=lambda: {"access_token":"recovered-token", "scope":"openid " + GOOGLE_DRIVE_SCOPE, "expires_in":3600})
+            with patch("app.google_oauth.requests.get", return_value=checked), patch("app.google_oauth.requests.post", return_value=refreshed):
+                self.assertEqual(ensure_google_access_token(account, required_scope=GOOGLE_DRIVE_SCOPE, verify_scope=True), "recovered-token")
+            refreshed.json = lambda: {"access_token":"still-limited", "scope":"openid", "expires_in":3600}
+            with patch("app.google_oauth.requests.get", return_value=checked), patch("app.google_oauth.requests.post", return_value=refreshed):
+                with self.assertRaises(GoogleOAuthError):
+                    ensure_google_access_token(account, required_scope=GOOGLE_DRIVE_SCOPE, verify_scope=True)
+            self.assertEqual(account.scopes, "openid")
+
+    def test_google_drive_word_mentions_resolve_identity_and_reassign(self):
+        from tests.test_docx_comments import document, ROOT
+        from app.docx_comments import DOCX_MIME
+        from types import SimpleNamespace
+        with self.app.app_context():
+            owner = self.create_user("word-owner@example.com")
+            first = self.create_user("first@example.com")
+            second = self.create_user("second@example.com")
+            self.create_user("guestXlab@example.com")
+            db.session.add(UserEmail(user_id=first.id, email="first.alias@example.com", is_primary=False))
+            db.session.add(ExternalIdentity(user_id=second.id, provider="google", provider_user_id="word-identity", email="second.alias@example.com"))
+            project = self.create_project(owner)
+            group = Group(project_id=project.id, name="Revision.docx", specialty_type="google_drive")
+            db.session.add(group); db.session.flush()
+            integration = GoogleDriveIntegration(group_id=group.id, authorized_user_id=owner.id, file_id="word-assign-12345", file_name=group.name)
+            db.session.add(integration); db.session.commit()
+            task_id = None
+            for text, expected in [
+                ("@FIRST.ALIAS@example.com Fix the figure", {(first.id, None)}),
+                ("@second.alias@example.com Fix the figure", {(second.id, None)}),
+                ("@first@example.com Fix the figure", {(first.id, None)}),
+                ("@first@example.com @[second@example.com] @first.alias@example.com @guest_lab@example.com Fix the figure",
+                 {(first.id, None), (second.id, None), (None, "guest_lab@example.com")}),
+                ("Fix the figure", set()),
+            ]:
+                source = ROOT.replace('Fix the figure', text)
+                with patch('app.google_drive_sync._drive_get', side_effect=[
+                    {'mimeType': DOCX_MIME, 'name': group.name}, {'comments': []}, document(source),
+                ]):
+                    file = fetch_google_drive_file(SimpleNamespace(), integration.file_id)
+                apply_google_drive_file(group, integration, file, actor_user_id=owner.id, full_sync=False)
+                db.session.commit()
+                task = Task.query.filter_by(group_id=group.id).one()
+                if task_id is None:
+                    task_id = task.id
+                self.assertEqual(task.id, task_id)
+                assignments = Assignment.query.filter_by(task_id=task.id).all()
+                self.assertCountEqual([(a.user_id, a.email) for a in assignments], expected)
+                if expected:
+                    self.assertEqual(task.title, 'Fix the figure')
 
     def test_google_drive_fetch_uses_incremental_comment_fields(self):
         class FakeResponse:
@@ -1334,6 +1567,8 @@ class DashboardRealtimeTestCase(unittest.TestCase):
                             "modifiedTime": "2026-09-05T15:06:00Z",
                             "assigneeEmailAddress": "EXPLICIT@example.com",
                             "mentionedEmailAddresses": ["mentioned@example.com"],
+                            "replies": [{"action": "resolve", "content": "Thanks @[helper@example.com]."},
+                                        {"deleted": True, "content": "@gone@example.com", "action": "reopen"}],
                         },
                         {
                             "id": "comment-multiple-mentions",
@@ -1341,6 +1576,7 @@ class DashboardRealtimeTestCase(unittest.TestCase):
                             "createdTime": "2026-09-05T15:02:00Z",
                             "modifiedTime": "2026-09-05T15:07:00Z",
                             "mentionedEmailAddresses": ["first@example.com", "second@example.com"],
+                            "replies": [{"action": "resolve"}, {"action": "reopen"}],
                         },
                     ],
                 }),
@@ -1354,9 +1590,11 @@ class DashboardRealtimeTestCase(unittest.TestCase):
 
         self.assertEqual(drive_file.name, "Design Notes")
         self.assertEqual(
-            [comment.assignee_email for comment in drive_file.comments],
-            ["assignee@example.com", "explicit@example.com", ""],
+            [comment.assignee_emails for comment in drive_file.comments],
+            [("assignee@example.com",), ("explicit@example.com", "mentioned@example.com", "helper@example.com"),
+             ("first@example.com", "second@example.com")],
         )
+        self.assertEqual([c.resolved for c in drive_file.comments], [False, True, False])
         self.assertEqual(drive_file.comments[0].modified_at, datetime(2026, 9, 5, 15, 5))
         comment_params = drive_get.call_args_list[1].kwargs["params"]
         self.assertEqual(comment_params["includeDeleted"], "true")

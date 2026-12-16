@@ -3949,7 +3949,9 @@ def collaborator_post_task_comment(token: str, task_id: int):
             actor_collaborator_id=collaborator.id,
             preview=body,
         )
-        queue_task_notifications(task, kind="comment", comment_id=comment.id)
+        queue_task_notifications(
+            task, kind="comment", comment_id=comment.id, detail_payload=_task_notification_collaborator_payload(collaborator),
+        )
     db.session.commit()
     if task:
         emit_task_comment_created(task_id, _serialize_portal_comment(comment, {}, {collaborator.id: collaborator}))
